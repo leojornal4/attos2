@@ -29,6 +29,7 @@ import {
   Minus,
   Pilcrow,
   Plus,
+  RectangleVertical,
   RotateCcw,
   Sparkles,
   Table2,
@@ -578,7 +579,8 @@ export function EditionLayoutEditor() {
       settings: {
         ...prev.settings,
         fontFamily: "Calibri",
-        fontSizePt: prev.settings.columns === 3 ? 8.5 : 9.5,
+        fontSizePt:
+          prev.settings.columns === 3 ? 8.5 : prev.settings.columns === 1 ? 10.5 : 9.5,
         lineHeight: 1.25,
         paragraphSpacingPx: 6,
         textAlign: "justify",
@@ -1063,37 +1065,51 @@ export function EditionLayoutEditor() {
           {/* ABA 1: ESTILO & COLUNAS */}
           {activeTab === "estilo" && (
             <div className="animate-fade-in space-y-4 pt-1">
-              {/* Colunas: 2 ou 3 */}
+              {/* Colunas: 1 (Página Única), 2 ou 3 */}
               <div className="space-y-1.5">
                 <label className="text-[11px] font-semibold uppercase tracking-wider text-zinc-500">
                   Colunas da Página
                 </label>
-                <div className="grid grid-cols-2 gap-2">
+                <div className="grid grid-cols-3 gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => updateSettings({ columns: 1 })}
+                    className={cn(
+                      "tactile-press flex flex-col items-center justify-center gap-1 rounded-xl border px-2 py-2.5 text-[11px] font-semibold transition",
+                      doc.settings.columns === 1
+                        ? "border-primary bg-blue-50/70 text-primary shadow-sm"
+                        : "border-zinc-200 bg-white text-zinc-600 hover:bg-zinc-50"
+                    )}
+                    title="Página única (largura total)"
+                  >
+                    <RectangleVertical className="h-4 w-4" />
+                    <span>1 Coluna</span>
+                  </button>
                   <button
                     type="button"
                     onClick={() => updateSettings({ columns: 2 })}
                     className={cn(
-                      "tactile-press flex items-center justify-center gap-2 rounded-xl border px-3 py-2.5 text-xs font-semibold transition",
+                      "tactile-press flex flex-col items-center justify-center gap-1 rounded-xl border px-2 py-2.5 text-[11px] font-semibold transition",
                       doc.settings.columns === 2
                         ? "border-primary bg-blue-50/70 text-primary shadow-sm"
                         : "border-zinc-200 bg-white text-zinc-600 hover:bg-zinc-50"
                     )}
                   >
                     <Columns2 className="h-4 w-4" />
-                    2 Colunas
+                    <span>2 Colunas</span>
                   </button>
                   <button
                     type="button"
                     onClick={() => updateSettings({ columns: 3 })}
                     className={cn(
-                      "tactile-press flex items-center justify-center gap-2 rounded-xl border px-3 py-2.5 text-xs font-semibold transition",
+                      "tactile-press flex flex-col items-center justify-center gap-1 rounded-xl border px-2 py-2.5 text-[11px] font-semibold transition",
                       doc.settings.columns === 3
                         ? "border-primary bg-blue-50/70 text-primary shadow-sm"
                         : "border-zinc-200 bg-white text-zinc-600 hover:bg-zinc-50"
                     )}
                   >
                     <Columns3 className="h-4 w-4" />
-                    3 Colunas
+                    <span>3 Colunas</span>
                   </button>
                 </div>
               </div>

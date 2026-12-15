@@ -1,6 +1,6 @@
 export type DiagramadorAlignment = "justify" | "left" | "center" | "right";
 export type DiagramadorFontFamily = "Calibri" | "Arial" | "Times New Roman";
-export type DiagramadorColumns = 2 | 3;
+export type DiagramadorColumns = 1 | 2 | 3;
 
 export type DiagramadorBlockType = "section-box" | "act-category" | "act-content";
 
