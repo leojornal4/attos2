@@ -685,7 +685,7 @@ export function A4Preview({
           if (block.pageBreakBefore && currentPage.length > 0) {
             pages.push(currentPage);
             currentPage = [block];
-            measurer.innerHTML = "";
+            measurer.textContent = "";
             measurer.appendChild(node);
             continue;
           }
@@ -693,7 +693,9 @@ export function A4Preview({
           measurer.appendChild(node);
 
           if (currentPage.length > 0 && hasOverflow()) {
-            measurer.removeChild(node);
+            if (node.parentNode === measurer) {
+              measurer.removeChild(node);
+            }
 
             // Evita deixar cabeçalho de secretaria/categoria ou título curto (ex.: "NOTIFICAÇÃO PROCESSOS") órfão no fim da página antes do PDF/ato
             const carried: DiagramadorBlock[] = [];
@@ -708,7 +710,7 @@ export function A4Preview({
 
             pages.push(currentPage);
             currentPage = [...carried, block];
-            measurer.innerHTML = "";
+            measurer.textContent = "";
             for (const cb of carried) {
               measurer.appendChild(createMeasurementNodeForBlock(cb));
             }
@@ -722,7 +724,7 @@ export function A4Preview({
           pages.push(currentPage);
         }
 
-        measurer.innerHTML = "";
+        measurer.textContent = "";
 
         if (!cancelled) {
           const finalPages = pages.length > 0 ? pages : [blocks];
@@ -1008,6 +1010,7 @@ export function A4Preview({
               PODER EXECUTIVO MUNICIPAL
             </h2>
             <div
+              key={`exp-exec-${expediente.executivo.length}`}
               contentEditable
               suppressContentEditableWarning
               onBlur={(e) =>
@@ -1027,6 +1030,7 @@ export function A4Preview({
                 PODER LEGISLATIVO MUNICIPAL
               </h2>
               <div
+                key={`exp-leg-${expediente.legislativo.length}`}
                 contentEditable
                 suppressContentEditableWarning
                 onBlur={(e) =>
@@ -1053,6 +1057,7 @@ export function A4Preview({
                 EXPEDIENTE
               </h2>
               <div
+                key={`exp-main-${expediente.expediente.length}`}
                 contentEditable
                 suppressContentEditableWarning
                 onBlur={(e) =>
@@ -1073,6 +1078,7 @@ export function A4Preview({
                 OUVIDORIA
               </h2>
               <div
+                key={`exp-ouv-${expediente.ouvidoria.length}`}
                 contentEditable
                 suppressContentEditableWarning
                 onBlur={(e) =>
