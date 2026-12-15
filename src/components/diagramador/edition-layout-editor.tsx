@@ -2855,6 +2855,21 @@ export function EditionLayoutEditor() {
                 )}
                 Inserir PDFs
               </button>
+              {selectedBlock && (
+                <button
+                  type="button"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => {
+                    removeBlock(selectedBlock.id);
+                    flashStatus("Bloco/PDF removido da edição.");
+                  }}
+                  className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-red-50/80 px-2 py-1 text-[11px] font-semibold text-red-600 transition hover:bg-red-100"
+                  title="Remover o bloco ou PDF selecionado"
+                >
+                  <Trash2 className="h-3 w-3" />
+                  Remover
+                </button>
+              )}
             </div>
 
             <div className="flex items-center gap-2">
@@ -2912,6 +2927,10 @@ export function EditionLayoutEditor() {
               selectedBlockId={selectedBlockId}
               onSelectBlock={(id) => setSelectedBlockId(id)}
               onUpdateBlock={updateBlock}
+              onDeleteBlock={(id) => {
+                removeBlock(id);
+                flashStatus("Página de PDF removida da edição.");
+              }}
               onUpdateMetadata={updateMetadata}
               onUpdateExpediente={updateExpediente}
               onPageCountChange={setTotalPagesCount}

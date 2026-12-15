@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState, type CSSProperties } from "react";
+import { Trash2 } from "lucide-react";
 import type {
   DiagramadorBlock,
   DiagramadorDocument,
@@ -14,6 +15,7 @@ interface A4PreviewProps {
   selectedBlockId: string | null;
   onSelectBlock: (id: string) => void;
   onUpdateBlock: (id: string, patch: Partial<DiagramadorBlock>) => void;
+  onDeleteBlock: (id: string) => void;
   onUpdateMetadata: (patch: Partial<DiagramadorMetadata>) => void;
   onUpdateExpediente: (patch: Partial<ExpedienteData>) => void;
   onPageCountChange?: (totalPages: number) => void;
@@ -24,15 +26,18 @@ function EditableActBlock({
   isSelected,
   onSelect,
   onChangeHtml,
+  onDelete,
 }: {
   block: DiagramadorBlock;
   isSelected: boolean;
   onSelect: () => void;
   onChangeHtml: (nextHtml: string) => void;
+  onDelete: () => void;
 }) {
   const ref = useRef<HTMLDivElement | null>(null);
   const initializedRef = useRef<boolean>(false);
   const lastHtmlRef = useRef<string>(block.html);
+  const isPdfBlock = block.html.includes("gazette-pdf-embed");
 
   useEffect(() => {
     if (!ref.current) return;
@@ -47,6 +52,44 @@ function EditableActBlock({
       lastHtmlRef.current = block.html;
     }
   }, [block.html]);
+
+  if (isPdfBlock) {
+    return (
+      <div
+        onClick={onSelect}
+        style={{
+          columnSpan: block.spanAllColumns ? "all" : "none",
+        }}
+        className={`group relative cursor-pointer rounded-[2px] transition print:ring-0 ${
+          block.spanAllColumns ? "gazette-span-all" : ""
+        } ${
+          isSelected
+            ? "ring-2 ring-primary/60 ring-offset-1"
+            : "hover:ring-2 hover:ring-zinc-300"
+        }`}
+      >
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            onDelete();
+          }}
+          className={`absolute right-1.5 top-1.5 z-10 inline-flex items-center gap-1 rounded-lg border border-red-200 bg-white/95 px-2 py-1 text-[10px] font-semibold text-red-600 shadow-sm backdrop-blur transition hover:bg-red-50 print:hidden ${
+            isSelected ? "opacity-100" : "opacity-0 group-hover:opacity-100"
+          }`}
+          title="Remover esta página de PDF"
+        >
+          <Trash2 className="h-3 w-3" />
+          Remover PDF
+        </button>
+        <div
+          ref={ref}
+          data-diagramador-block-id={block.id}
+          className="outline-none"
+        />
+      </div>
+    );
+  }
 
   return (
     <div
@@ -373,6 +416,7 @@ export function A4Preview({
   selectedBlockId,
   onSelectBlock,
   onUpdateBlock,
+  onDeleteBlock,
   onUpdateMetadata,
   onUpdateExpediente,
   onPageCountChange,
@@ -990,6 +1034,7 @@ export function A4Preview({
                   onChangeHtml={(nextHtml) =>
                     onUpdateBlock(block.id, { html: nextHtml })
                   }
+                  onDelete={() => onDeleteBlock(block.id)}
                 />
               );
             })}
