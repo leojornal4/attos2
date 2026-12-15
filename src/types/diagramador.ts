@@ -11,6 +11,7 @@ export interface DiagramadorBlock {
   subtitle?: string;
   html: string;
   spanAllColumns?: boolean;
+  pageBreakBefore?: boolean;
   horizontalAlign?: "left" | "center" | "right";
   verticalAlign?: "top" | "middle" | "bottom";
 }

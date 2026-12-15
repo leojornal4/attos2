@@ -350,20 +350,45 @@ export function A4Preview({
           return measurer.scrollWidth > measurer.clientWidth + 3;
         };
 
+        const isShortHeadingBlock = (b: DiagramadorBlock): boolean => {
+          if (b.type === "section-box" || b.type === "act-category") return true;
+          if (
+            b.type === "act-content" &&
+            !b.html.includes("<img") &&
+            !b.html.includes("<table") &&
+            !b.html.includes("<ul") &&
+            !b.html.includes("<ol")
+          ) {
+            const plain = b.html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
+            return plain.length > 0 && plain.length <= 110;
+          }
+          return false;
+        };
+
         for (let i = 0; i < blocks.length; i++) {
           const block = blocks[i];
           const node = allNodes[i];
+
+          // Quebra manual de página solicitada pelo usuário antes deste bloco
+          if (block.pageBreakBefore && currentPage.length > 0) {
+            pages.push(currentPage);
+            currentPage = [block];
+            measurer.innerHTML = "";
+            measurer.appendChild(node);
+            continue;
+          }
+
           measurer.appendChild(node);
 
           if (currentPage.length > 0 && hasOverflow()) {
             measurer.removeChild(node);
 
-            // Se o último item da página atual era um cabeçalho de seção/categoria sozinho, leva junto para a próxima página
+            // Evita deixar cabeçalho de secretaria/categoria ou título curto (ex.: "NOTIFICAÇÃO PROCESSOS") órfão no fim da página antes do PDF/ato
             const carried: DiagramadorBlock[] = [];
             while (
               currentPage.length > 1 &&
-              (currentPage[currentPage.length - 1].type === "section-box" ||
-                currentPage[currentPage.length - 1].type === "act-category")
+              carried.length < 3 &&
+              isShortHeadingBlock(currentPage[currentPage.length - 1])
             ) {
               const popped = currentPage.pop();
               if (popped) carried.unshift(popped);

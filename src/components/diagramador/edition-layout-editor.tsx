@@ -35,6 +35,7 @@ import {
   RectangleVertical,
   RotateCcw,
   Save,
+  SeparatorHorizontal,
   Sparkles,
   Table2,
   Trash2,
@@ -2797,6 +2798,31 @@ export function EditionLayoutEditor() {
                 <AlignVerticalJustifyEnd className="h-3.5 w-3.5" />
               </button>
               <span className="mx-1 h-4 w-px bg-zinc-200" />
+              <button
+                type="button"
+                disabled={!selectedBlock}
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => {
+                  if (!selectedBlock) return;
+                  const nextVal = !selectedBlock.pageBreakBefore;
+                  updateBlock(selectedBlock.id, { pageBreakBefore: nextVal });
+                  flashStatus(
+                    nextVal
+                      ? "Bloco movido para o topo da próxima página A4."
+                      : "Quebra de página removida deste bloco."
+                  );
+                }}
+                className={cn(
+                  "inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-semibold transition disabled:opacity-40",
+                  selectedBlock?.pageBreakBefore
+                    ? "border-primary bg-primary text-white"
+                    : "border-zinc-200 bg-zinc-50 text-zinc-700 hover:bg-zinc-100"
+                )}
+                title="Enviar o bloco selecionado para o topo da próxima página A4 (ou remover quebra)"
+              >
+                <SeparatorHorizontal className="h-3 w-3" />
+                Nova Pág.
+              </button>
               <button
                 type="button"
                 disabled={importing !== null}
