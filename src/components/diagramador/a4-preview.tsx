@@ -628,7 +628,18 @@ export function A4Preview({
               const tdCount = (b.html.match(/<t[dh]\b/gi) || []).length;
               return tdCount <= 2 && plain.length > 0 && plain.length <= 150;
             }
-            return plain.length > 0 && plain.length <= 110;
+            // Só considera título se for curto E em maiúsculas ou começar com título de ato/seção (não puxa "Art. 2º" nem assinatura)
+            const isUpperHeading =
+              plain.length > 0 &&
+              plain.length <= 90 &&
+              plain === plain.toUpperCase() &&
+              /[A-ZÀ-Ú]{4,}/.test(plain);
+            const isActHeading =
+              plain.length <= 100 &&
+              /^(NOTIFICA[ÇC][ÃA]O|PORTARIA|DECRETO|LEI|RESOLU[ÇC][ÃA]O|EDITAL|ANEXO|EXTRATO|AVISO)\b/i.test(
+                plain
+              );
+            return isUpperHeading || isActHeading;
           }
           return false;
         };

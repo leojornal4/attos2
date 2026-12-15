@@ -494,6 +494,35 @@ export function splitLongActBlocks(blocks: DiagramadorBlock[]): DiagramadorBlock
     for (const el of elements) {
       const tag = el.tagName.toLowerCase();
 
+      // Divide tabelas grandes (> 6 linhas) em blocos menores preservando o cabeçalho para fluir entre colunas e páginas A4 sem deixar buracos
+      if (tag === "table") {
+        const allRows = Array.from(el.querySelectorAll("tr"));
+        if (allRows.length > 6) {
+          const thead = el.querySelector("thead");
+          const headerRow =
+            thead?.querySelector("tr") ??
+            (allRows[0]?.querySelector("th") ? allRows[0] : null);
+          const bodyRows = headerRow
+            ? allRows.filter((r) => r !== headerRow)
+            : allRows;
+
+          for (let i = 0; i < bodyRows.length; i += 6) {
+            const slice = bodyRows.slice(i, i + 6);
+            const tbl = doc.createElement("table");
+            if (headerRow) {
+              const newThead = doc.createElement("thead");
+              newThead.appendChild(headerRow.cloneNode(true));
+              tbl.appendChild(newThead);
+            }
+            const newTbody = doc.createElement("tbody");
+            slice.forEach((row) => newTbody.appendChild(row.cloneNode(true)));
+            tbl.appendChild(newTbody);
+            pushPart(tbl.outerHTML);
+          }
+          continue;
+        }
+      }
+
       // Divide listas longas (> 5 itens) preservando a numeração (<ol start="...">)
       if ((tag === "ol" || tag === "ul") && el.children.length > 5) {
         const items = Array.from(el.children);
