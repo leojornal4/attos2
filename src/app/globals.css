@@ -200,6 +200,46 @@
   margin-bottom: 0 !important;
 }
 
+/* Padrão unificado para Caixas de Título / Secretaria (nativas ou tabelas de 1 célula vindas do Word) */
+.gazette-content .gazette-header-box {
+  font-family: var(--gazette-box-font, inherit);
+  font-size: var(--gazette-box-size, 9.5pt);
+  text-align: var(--gazette-box-align, center);
+  background-color: var(--gazette-box-bg, #ffffff);
+  border-color: #18181b;
+  border-width: var(--gazette-box-border, 1.5px);
+  border-style: solid;
+}
+
+.gazette-content table.gazette-header-box {
+  border-collapse: collapse;
+  background-color: var(--gazette-box-bg, #ffffff);
+}
+
+.gazette-content table.gazette-header-box td,
+.gazette-content table.gazette-header-box th {
+  font-family: var(--gazette-box-font, inherit) !important;
+  font-size: var(--gazette-box-size, 9.5pt) !important;
+  text-align: var(--gazette-box-align, center) !important;
+  background-color: var(--gazette-box-bg, #ffffff) !important;
+  border: var(--gazette-box-border, 1.5px) solid #18181b !important;
+  font-weight: 700 !important;
+  padding: 5px 8px !important;
+  vertical-align: middle !important;
+}
+
+.gazette-content table.gazette-header-box p {
+  font-family: var(--gazette-box-font, inherit) !important;
+  font-size: var(--gazette-box-size, 9.5pt) !important;
+  text-align: var(--gazette-box-align, center) !important;
+  font-weight: 700 !important;
+  margin-bottom: 2px !important;
+}
+
+.gazette-content table.gazette-header-box p:last-child {
+  margin-bottom: 0 !important;
+}
+
 .gazette-content th {
   background-color: #e4e4e7;
   font-weight: 700;

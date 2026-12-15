@@ -758,6 +758,11 @@ export function A4Preview({
     settings.tableCellPaddingX,
     settings.tableLineHeight,
     settings.tableTextAlign,
+    settings.boxFontFamily,
+    settings.boxFontSizePt,
+    settings.boxTextAlign,
+    settings.boxBorderPx,
+    settings.boxBgColor,
     settings.marginMm,
     settings.marginHorizontalMm,
     settings.marginVerticalMm,
@@ -766,6 +771,11 @@ export function A4Preview({
     settings.includeBackCover,
     onPageCountChange,
   ]);
+
+  const boxFontStack =
+    settings.boxFontFamily && settings.boxFontFamily !== "inherit"
+      ? getFontStack(settings.boxFontFamily)
+      : fontStack;
 
   const contentBoxStyle: CSSProperties = {
     height: `${usableHeightMm}mm`,
@@ -787,6 +797,11 @@ export function A4Preview({
     "--gazette-tbl-px": `${settings.tableCellPaddingX ?? 5}px`,
     "--gazette-tbl-lh": `${settings.tableLineHeight ?? 1.15}`,
     "--gazette-tbl-align": settings.tableTextAlign ?? "left",
+    "--gazette-box-font": boxFontStack,
+    "--gazette-box-size": `${settings.boxFontSizePt ?? 9.5}pt`,
+    "--gazette-box-align": settings.boxTextAlign ?? "center",
+    "--gazette-box-border": `${settings.boxBorderPx ?? 1.5}px`,
+    "--gazette-box-bg": settings.boxBgColor ?? "#ffffff",
     "--gazette-usable-h": `${usableHeightMm}mm`,
     "--gazette-pdf-max-h": `${pdfMaxHeightMm}mm`,
   } as CSSProperties;
@@ -1130,7 +1145,7 @@ export function A4Preview({
                 : "hover:bg-blue-50/30 rounded-[2px] print:hover:bg-transparent";
 
               if (block.type === "section-box") {
-                const hAlign = block.horizontalAlign ?? "center";
+                const hAlign = block.horizontalAlign ?? settings.boxTextAlign ?? "center";
                 const vAlign = block.verticalAlign ?? "middle";
                 const justifyClass =
                   vAlign === "top"
@@ -1153,8 +1168,14 @@ export function A4Preview({
                       columnSpan: block.spanAllColumns ? "all" : "none",
                       breakInside: "avoid",
                       breakAfter: "avoid",
+                      fontFamily: block.customFontFamily
+                        ? getFontStack(block.customFontFamily)
+                        : undefined,
+                      fontSize: block.customFontSizePt
+                        ? `${block.customFontSizePt}pt`
+                        : undefined,
                     }}
-                    className={`mb-2.5 flex min-h-[34px] flex-col border-[1.5px] border-black px-2 py-1.5 transition ${justifyClass} ${textAlignClass} ${selectionRing}`}
+                    className={`gazette-header-box mb-2.5 flex min-h-[34px] flex-col px-2 py-1.5 transition ${justifyClass} ${textAlignClass} ${selectionRing}`}
                   >
                     <div
                       contentEditable
@@ -1189,7 +1210,7 @@ export function A4Preview({
               }
 
               if (block.type === "act-category") {
-                const hAlign = block.horizontalAlign ?? "center";
+                const hAlign = block.horizontalAlign ?? settings.boxTextAlign ?? "center";
                 const vAlign = block.verticalAlign ?? "middle";
                 const justifyClass =
                   vAlign === "top"
@@ -1220,8 +1241,14 @@ export function A4Preview({
                       columnSpan: block.spanAllColumns ? "all" : "none",
                       breakInside: "avoid",
                       breakAfter: "avoid",
+                      fontFamily: block.customFontFamily
+                        ? getFontStack(block.customFontFamily)
+                        : undefined,
+                      fontSize: block.customFontSizePt
+                        ? `${block.customFontSizePt}pt`
+                        : undefined,
                     }}
-                    className={`mb-2 flex min-h-[28px] cursor-text flex-col border border-black px-2 py-1 text-[0.98em] font-bold uppercase leading-tight outline-none transition ${justifyClass} ${textAlignClass} ${selectionRing}`}
+                    className={`gazette-header-box mb-2 flex min-h-[28px] cursor-text flex-col px-2 py-1 font-bold uppercase leading-tight outline-none transition ${justifyClass} ${textAlignClass} ${selectionRing}`}
                   >
                     {block.title || "DECRETO"}
                   </div>

@@ -13,6 +13,8 @@ export interface DiagramadorBlock {
   spanAllColumns?: boolean;
   pageBreakBefore?: boolean;
   imageWidthPercent?: number;
+  customFontFamily?: DiagramadorFontFamily;
+  customFontSizePt?: number;
   horizontalAlign?: "left" | "center" | "right";
   verticalAlign?: "top" | "middle" | "bottom";
 }
@@ -38,6 +40,11 @@ export interface DiagramadorSettings {
   tableCellPaddingX?: number;
   tableLineHeight?: number;
   tableTextAlign?: "left" | "center" | "right";
+  boxFontFamily?: DiagramadorFontFamily | "inherit";
+  boxFontSizePt?: number;
+  boxTextAlign?: "left" | "center" | "right";
+  boxBorderPx?: number;
+  boxBgColor?: string;
   includeCover: boolean;
   includeExpediente: boolean;
   includeBackCover: boolean;
@@ -110,6 +117,11 @@ export const DEFAULT_DIAGRAMADOR_SETTINGS: DiagramadorSettings = {
   tableCellPaddingX: 5,
   tableLineHeight: 1.15,
   tableTextAlign: "left",
+  boxFontFamily: "inherit",
+  boxFontSizePt: 9.5,
+  boxTextAlign: "center",
+  boxBorderPx: 1.5,
+  boxBgColor: "#ffffff",
   includeCover: true,
   includeExpediente: true,
   includeBackCover: false,

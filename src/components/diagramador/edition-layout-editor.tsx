@@ -1231,6 +1231,142 @@ export function EditionLayoutEditor() {
     syncActiveA4Container(container);
   }
 
+  function applyFontToSelection(font: DiagramadorFontFamily) {
+    const container = getActiveA4EditableContainer();
+    const fontStack =
+      font === "Calibri"
+        ? 'Calibri, "Carlito", "Segoe UI", Arial, sans-serif'
+        : font === "Arial"
+        ? 'Arial, "Helvetica Neue", Helvetica, sans-serif'
+        : '"Times New Roman", Times, Georgia, serif';
+
+    if (!container && selectedBlock && selectedBlock.type !== "act-content") {
+      updateBlock(selectedBlock.id, { customFontFamily: font });
+      return;
+    }
+
+    if (container) {
+      const cells = getA4SelectedTableCells(container);
+      if (cells.length > 0) {
+        for (const cell of cells) {
+          cell.style.setProperty("font-family", fontStack, "important");
+          cell.querySelectorAll<HTMLElement>("p, span, strong, b").forEach((el) => {
+            el.style.setProperty("font-family", fontStack, "important");
+          });
+        }
+        syncActiveA4Container(container);
+        return;
+      }
+
+      const paragraphs = getA4SelectedParagraphs(container);
+      if (paragraphs.length > 0) {
+        for (const p of paragraphs) {
+          p.style.setProperty("font-family", fontStack, "important");
+        }
+        syncActiveA4Container(container);
+        return;
+      }
+    }
+  }
+
+  function adjustSelectionFontSize(deltaPt: number) {
+    const container = getActiveA4EditableContainer();
+
+    if (!container && selectedBlock && selectedBlock.type !== "act-content") {
+      const base = selectedBlock.customFontSizePt ?? doc.settings.boxFontSizePt ?? 9.5;
+      const next = Math.max(6, Math.min(20, Number((base + deltaPt).toFixed(1))));
+      updateBlock(selectedBlock.id, { customFontSizePt: next });
+      return;
+    }
+
+    if (container) {
+      const cells = getA4SelectedTableCells(container);
+      if (cells.length > 0) {
+        for (const cell of cells) {
+          const current = parseFloat(cell.style.fontSize);
+          const base = Number.isFinite(current)
+            ? current
+            : doc.settings.boxFontSizePt ?? doc.settings.tableFontSizePt ?? 9;
+          const next = Math.max(5.5, Math.min(20, Number((base + deltaPt).toFixed(1))));
+          cell.style.setProperty("font-size", `${next}pt`, "important");
+          cell.querySelectorAll<HTMLElement>("p, span, strong, b").forEach((el) => {
+            el.style.setProperty("font-size", `${next}pt`, "important");
+          });
+        }
+        syncActiveA4Container(container);
+        return;
+      }
+
+      const paragraphs = getA4SelectedParagraphs(container);
+      if (paragraphs.length > 0) {
+        for (const p of paragraphs) {
+          const current = parseFloat(p.style.fontSize);
+          const base = Number.isFinite(current) ? current : doc.settings.fontSizePt;
+          const next = Math.max(6, Math.min(22, Number((base + deltaPt).toFixed(1))));
+          p.style.setProperty("font-size", `${next}pt`, "important");
+        }
+        syncActiveA4Container(container);
+      }
+    }
+  }
+
+  function standardizeAllHeaderBoxes() {
+    if (typeof window === "undefined") return;
+    const parser = new DOMParser();
+    let count = 0;
+
+    setDoc((prev) => ({
+      ...prev,
+      blocks: prev.blocks.map((block) => {
+        if (block.type === "section-box" || block.type === "act-category") {
+          count++;
+          return {
+            ...block,
+            horizontalAlign: prev.settings.boxTextAlign ?? "center",
+            customFontFamily: undefined,
+            customFontSizePt: undefined,
+          };
+        }
+        if (block.type === "act-content" && block.html.includes("<table")) {
+          const parsed = parser.parseFromString(`<div>${block.html}</div>`, "text/html");
+          const root = parsed.body.firstElementChild;
+          if (!root) return block;
+          let changed = false;
+          root.querySelectorAll("table").forEach((tbl) => {
+            const cells = tbl.querySelectorAll("td, th");
+            const plain = (tbl.textContent || "").trim();
+            // Caixas de título / secretaria vindas do Word (1 célula ou 1 linha curta)
+            if (cells.length <= 2 && plain.length > 0 && plain.length <= 160) {
+              tbl.classList.add("gazette-header-box");
+              cells.forEach((cell) => {
+                (cell as HTMLElement).style.removeProperty("text-align");
+                (cell as HTMLElement).style.removeProperty("font-size");
+                (cell as HTMLElement).style.removeProperty("font-family");
+                cell.querySelectorAll<HTMLElement>("p, span").forEach((el) => {
+                  el.style.removeProperty("text-align");
+                  el.style.removeProperty("font-size");
+                  el.style.removeProperty("font-family");
+                });
+              });
+              changed = true;
+              count++;
+            }
+          });
+          if (changed) {
+            return { ...block, html: root.innerHTML };
+          }
+        }
+        return block;
+      }),
+    }));
+
+    flashStatus(
+      count > 0
+        ? `${count} caixa(s) de título padronizada(s) em todo o documento.`
+        : "Nenhuma caixa de título encontrada para padronizar."
+    );
+  }
+
   function alignVerticalOnA4(align: "top" | "middle" | "bottom") {
     const container = getActiveA4EditableContainer();
     if (container) {
@@ -2103,6 +2239,116 @@ export function EditionLayoutEditor() {
                     className="w-full accent-primary"
                   />
                 </div>
+              </div>
+
+              {/* Padrão das Caixas de Título / Secretaria */}
+              <div className="space-y-2.5 rounded-xl border border-zinc-200/80 bg-zinc-50/60 p-3">
+                <p className="text-[11px] font-semibold uppercase tracking-wider text-zinc-500">
+                  Padrão das Caixas (Secretaria / Ato)
+                </p>
+
+                <div className="grid grid-cols-4 gap-1">
+                  {(
+                    [
+                      { value: "inherit", label: "Padrão" },
+                      { value: "Calibri", label: "Calibri" },
+                      { value: "Arial", label: "Arial" },
+                      { value: "Times New Roman", label: "Times" },
+                    ] as const
+                  ).map((opt) => (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      onClick={() => updateSettings({ boxFontFamily: opt.value })}
+                      className={cn(
+                        "tactile-press rounded-lg border py-1 text-[10px] font-medium transition",
+                        (doc.settings.boxFontFamily ?? "inherit") === opt.value
+                          ? "border-primary bg-blue-50/80 text-primary"
+                          : "border-zinc-200 bg-white text-zinc-600 hover:bg-zinc-50"
+                      )}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between text-[11px] text-zinc-600">
+                    <span>Tamanho da fonte nas caixas</span>
+                    <span className="font-semibold text-zinc-800">
+                      {(doc.settings.boxFontSizePt ?? 9.5).toFixed(1)} pt
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={7}
+                    max={14}
+                    step={0.5}
+                    value={doc.settings.boxFontSizePt ?? 9.5}
+                    onChange={(e) =>
+                      updateSettings({ boxFontSizePt: Number(e.target.value) })
+                    }
+                    className="w-full accent-primary"
+                  />
+                </div>
+
+                <div className="grid grid-cols-3 gap-1.5">
+                  {(
+                    [
+                      { value: "left", label: "Esquerda" },
+                      { value: "center", label: "Centro" },
+                      { value: "right", label: "Direita" },
+                    ] as const
+                  ).map((opt) => (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      onClick={() => updateSettings({ boxTextAlign: opt.value })}
+                      className={cn(
+                        "tactile-press rounded-lg border py-1 text-[10.5px] font-medium transition",
+                        (doc.settings.boxTextAlign ?? "center") === opt.value
+                          ? "border-primary bg-blue-50/80 text-primary"
+                          : "border-zinc-200 bg-white text-zinc-600 hover:bg-zinc-50"
+                      )}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+
+                <div className="grid grid-cols-3 gap-1.5">
+                  {(
+                    [
+                      { value: "#ffffff", label: "Branco" },
+                      { value: "#f4f4f5", label: "Cinza" },
+                      { value: "#eff6ff", label: "Azul claro" },
+                    ] as const
+                  ).map((bg) => (
+                    <button
+                      key={bg.value}
+                      type="button"
+                      onClick={() => updateSettings({ boxBgColor: bg.value })}
+                      className={cn(
+                        "tactile-press rounded-lg border py-1 text-[10px] font-medium transition",
+                        (doc.settings.boxBgColor ?? "#ffffff") === bg.value
+                          ? "border-primary bg-blue-50/80 text-primary"
+                          : "border-zinc-200 bg-white text-zinc-600 hover:bg-zinc-50"
+                      )}
+                    >
+                      {bg.label}
+                    </button>
+                  ))}
+                </div>
+
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={standardizeAllHeaderBoxes}
+                  className="tactile-press h-8 w-full rounded-lg text-[11px]"
+                >
+                  <Wand2 className="h-3.5 w-3.5 text-primary" />
+                  Padronizar todas as caixas
+                </Button>
               </div>
 
               {/* Alinhamento */}
@@ -3071,6 +3317,42 @@ export function EditionLayoutEditor() {
                 title="Sublinhado"
               >
                 <Underline className="h-3.5 w-3.5" />
+              </button>
+              <select
+                aria-label="Fonte da seleção"
+                defaultValue=""
+                onChange={(e) => {
+                  const val = e.target.value as DiagramadorFontFamily | "";
+                  if (val) applyFontToSelection(val);
+                  e.target.value = "";
+                }}
+                className="h-7 rounded-lg border border-zinc-200 bg-zinc-50 px-1.5 text-[11px] font-medium text-zinc-700 outline-none hover:bg-white"
+                title="Mudar fonte somente do bloco/caixa selecionado"
+              >
+                <option value="" disabled>
+                  Fonte
+                </option>
+                <option value="Calibri">Calibri</option>
+                <option value="Arial">Arial</option>
+                <option value="Times New Roman">Times</option>
+              </select>
+              <button
+                type="button"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => adjustSelectionFontSize(-0.5)}
+                className="rounded-lg border border-zinc-200 bg-zinc-50 px-1.5 py-1 text-[10.5px] font-bold text-zinc-700 hover:bg-white"
+                title="Diminuir fonte somente do selecionado (-0.5pt)"
+              >
+                A-
+              </button>
+              <button
+                type="button"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => adjustSelectionFontSize(0.5)}
+                className="rounded-lg border border-zinc-200 bg-zinc-50 px-1.5 py-1 text-[10.5px] font-bold text-zinc-700 hover:bg-white"
+                title="Aumentar fonte somente do selecionado (+0.5pt)"
+              >
+                A+
               </button>
               <span className="mx-1 h-4 w-px bg-zinc-200" />
               <button
