@@ -51,6 +51,7 @@ import {
   importPdfFileForLayout,
   importWordFile,
   renderPdfPagesAsImages,
+  splitLongActBlocks,
 } from "@/lib/diagramador-importer";
 import {
   createDefaultDocument,
@@ -354,6 +355,7 @@ export function EditionLayoutEditor() {
           if (savedCrest && !parsed.metadata.crestDataUrl) {
             parsed.metadata.crestDataUrl = savedCrest;
           }
+          parsed.blocks = splitLongActBlocks(parsed.blocks);
           setDoc(parsed);
           setSelectedBlockId(parsed.blocks[0]?.id ?? null);
           return;
@@ -623,11 +625,15 @@ export function EditionLayoutEditor() {
             }
             replacement.push(...pdfPageBlocks);
             if (afterHtml) {
-              replacement.push({
-                id: `blk-after-${Date.now()}`,
-                type: "act-content",
-                html: afterHtml,
-              });
+              replacement.push(
+                ...splitLongActBlocks([
+                  {
+                    id: `blk-after-${Date.now()}`,
+                    type: "act-content",
+                    html: afterHtml,
+                  },
+                ])
+              );
             }
             const next = [...prev.blocks];
             next.splice(idx, 1, ...replacement);

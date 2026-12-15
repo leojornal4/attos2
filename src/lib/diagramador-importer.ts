@@ -263,7 +263,7 @@ export function splitHtmlIntoGazetteBlocks(rawHtml: string): DiagramadorBlock[] 
     });
   }
 
-  return blocks;
+  return splitLongActBlocks(blocks);
 }
 
 /**
@@ -426,6 +426,75 @@ export async function renderPdfPagesAsImages(
 }
 
 /**
+ * Divide blocos `act-content` muito longos em blocos menores (até 2 elementos por bloco)
+ * para que o texto preencha completamente a Coluna 2 antes de pular para a próxima página A4.
+ */
+export function splitLongActBlocks(blocks: DiagramadorBlock[]): DiagramadorBlock[] {
+  if (typeof window === "undefined") return blocks;
+  const parser = new DOMParser();
+  const result: DiagramadorBlock[] = [];
+
+  for (const block of blocks) {
+    if (block.type !== "act-content" || !block.html.trim()) {
+      result.push(block);
+      continue;
+    }
+
+    const doc = parser.parseFromString(`<div>${block.html}</div>`, "text/html");
+    const root = doc.body.firstElementChild;
+    if (!root) {
+      result.push(block);
+      continue;
+    }
+
+    const children = Array.from(root.children);
+    if (children.length <= 2) {
+      result.push(block);
+      continue;
+    }
+
+    let chunk: string[] = [];
+    let partIndex = 0;
+
+    const flushChunk = () => {
+      if (chunk.length === 0) return;
+      result.push({
+        ...block,
+        id: partIndex === 0 ? block.id : `${block.id}-p${partIndex}`,
+        html: chunk.join("\n"),
+      });
+      chunk = [];
+      partIndex++;
+    };
+
+    for (const child of children) {
+      const tag = child.tagName.toLowerCase();
+      const isHeavy =
+        tag === "table" ||
+        tag === "ul" ||
+        tag === "ol" ||
+        child.classList.contains("gazette-pdf-embed");
+
+      if (isHeavy) {
+        flushChunk();
+        chunk.push(child.outerHTML);
+        flushChunk();
+        continue;
+      }
+
+      chunk.push(child.outerHTML);
+      if (chunk.length >= 2) {
+        flushChunk();
+      }
+    }
+
+    flushChunk();
+  }
+
+  return result;
+}
+
+/**
  * Aplica "Ajuste Inteligente" em todos os blocos existentes do documento
  */
 export function applySmartAutoFormat(blocks: DiagramadorBlock[]): DiagramadorBlock[] {
@@ -442,5 +511,5 @@ export function applySmartAutoFormat(blocks: DiagramadorBlock[]): DiagramadorBlo
       });
     }
   }
-  return result;
+  return splitLongActBlocks(result);
 }

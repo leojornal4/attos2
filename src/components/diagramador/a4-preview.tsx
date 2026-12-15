@@ -301,11 +301,11 @@ export function A4Preview({
   const innerWidthMm = Math.max(120, 210 - marginH * 2);
   // Altura útil exata da folha A4 descontando margens + cabeçalho + rodapé
   const usableHeightMm = Math.max(175, 297 - marginV * 2 - 26);
-  // Em 2 ou 3 colunas, limita cada imagem de PDF à metade da altura útil (2 por coluna = 4 por página em 2 colunas)
+  // Em 2 ou 3 colunas, limita cada imagem de PDF com folga para caber sempre 2 por coluna (= 4 por página em 2 colunas)
   const pdfMaxHeightMm =
     settings.columns === 1
-      ? Math.max(160, usableHeightMm - 4)
-      : Math.max(80, Math.floor((usableHeightMm - 10) / 2));
+      ? Math.max(160, usableHeightMm - 6)
+      : Math.max(80, Math.floor((usableHeightMm - 16) / 2));
 
   const measurerRef = useRef<HTMLDivElement | null>(null);
   const [paginatedBlocks, setPaginatedBlocks] = useState<DiagramadorBlock[][]>(() => [
