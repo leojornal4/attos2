@@ -227,6 +227,12 @@
   page-break-inside: avoid;
 }
 
+.gazette-content .gazette-pdf-embed[data-pdf-name^="Calhau"] img {
+  max-height: var(--gazette-usable-h, 246mm);
+  object-fit: cover;
+  border: none;
+}
+
 .gazette-content .gazette-span-all .gazette-pdf-embed img {
   max-height: var(--gazette-usable-h, 246mm);
 }

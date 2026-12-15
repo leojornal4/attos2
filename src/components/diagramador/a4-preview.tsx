@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState, type CSSProperties } from "react";
-import { Minus, Plus, Trash2 } from "lucide-react";
+import { Maximize2, Minimize2, Minus, Plus, Trash2 } from "lucide-react";
 import type {
   DiagramadorBlock,
   DiagramadorDocument,
@@ -28,6 +28,7 @@ function EditableActBlock({
   onSelect,
   onChangeHtml,
   onResizeImage,
+  onToggleSpanAll,
   onDelete,
 }: {
   block: DiagramadorBlock;
@@ -36,6 +37,7 @@ function EditableActBlock({
   onSelect: () => void;
   onChangeHtml: (nextHtml: string) => void;
   onResizeImage: (widthPercent: number) => void;
+  onToggleSpanAll: () => void;
   onDelete: () => void;
 }) {
   const ref = useRef<HTMLDivElement | null>(null);
@@ -157,6 +159,31 @@ function EditableActBlock({
             title="Aumentar tamanho"
           >
             <Plus className="h-3 w-3" />
+          </button>
+          <span className="mx-0.5 h-3 w-px bg-zinc-200" />
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onToggleSpanAll();
+            }}
+            className={`inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 transition ${
+              block.spanAllColumns
+                ? "bg-blue-50 text-primary"
+                : "text-zinc-600 hover:bg-zinc-100"
+            }`}
+            title={
+              block.spanAllColumns
+                ? "Voltar para largura da coluna"
+                : "Expandir para largura total da página"
+            }
+          >
+            {block.spanAllColumns ? (
+              <Minimize2 className="h-3 w-3" />
+            ) : (
+              <Maximize2 className="h-3 w-3" />
+            )}
+            {block.spanAllColumns ? "Coluna" : "Largura total"}
           </button>
           <span className="mx-0.5 h-3 w-px bg-zinc-200" />
           <button
@@ -1213,6 +1240,11 @@ export function A4Preview({
                   }
                   onResizeImage={(widthPercent) =>
                     onUpdateBlock(block.id, { imageWidthPercent: widthPercent })
+                  }
+                  onToggleSpanAll={() =>
+                    onUpdateBlock(block.id, {
+                      spanAllColumns: !block.spanAllColumns,
+                    })
                   }
                   onDelete={() => onDeleteBlock(block.id)}
                 />
