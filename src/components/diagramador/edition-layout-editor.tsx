@@ -2593,6 +2593,133 @@ export function EditionLayoutEditor() {
                 </div>
               </div>
 
+              {/* Tamanhos do Cabeçalho das Páginas & Expediente (Pág. 2) */}
+              <div className="space-y-2.5 rounded-xl border border-zinc-200/80 bg-zinc-50/60 p-3">
+                <p className="text-[11px] font-semibold uppercase tracking-wider text-zinc-500">
+                  Cabeçalho &amp; Expediente (Pág. 2)
+                </p>
+
+                <div className="space-y-1">
+                  <div className="flex justify-between text-[11px] text-zinc-600">
+                    <span>Texto do cabeçalho superior</span>
+                    <span className="font-semibold text-zinc-800">
+                      {(doc.settings.runningHeaderSizePt ?? 8.5).toFixed(1)} pt
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={6.5}
+                    max={12}
+                    step={0.5}
+                    value={doc.settings.runningHeaderSizePt ?? 8.5}
+                    onChange={(e) =>
+                      updateSettings({ runningHeaderSizePt: Number(e.target.value) })
+                    }
+                    className="w-full accent-primary"
+                  />
+                </div>
+
+                <div className="space-y-1">
+                  <div className="flex justify-between text-[11px] text-zinc-600">
+                    <span>Brasão do cabeçalho superior</span>
+                    <span className="font-semibold text-zinc-800">
+                      {doc.settings.runningHeaderCrestPx ?? 20} px
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={14}
+                    max={36}
+                    step={2}
+                    value={doc.settings.runningHeaderCrestPx ?? 20}
+                    onChange={(e) =>
+                      updateSettings({ runningHeaderCrestPx: Number(e.target.value) })
+                    }
+                    className="w-full accent-primary"
+                  />
+                </div>
+
+                <div className="space-y-1">
+                  <div className="flex justify-between text-[11px] text-zinc-600">
+                    <span>Subtítulo Estado/Prefeitura (Pág. 2)</span>
+                    <span className="font-semibold text-zinc-800">
+                      {(doc.settings.expedienteHeaderSizePt ?? 9.5).toFixed(1)} pt
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={7}
+                    max={15}
+                    step={0.5}
+                    value={doc.settings.expedienteHeaderSizePt ?? 9.5}
+                    onChange={(e) =>
+                      updateSettings({ expedienteHeaderSizePt: Number(e.target.value) })
+                    }
+                    className="w-full accent-primary"
+                  />
+                </div>
+
+                <div className="space-y-1">
+                  <div className="flex justify-between text-[11px] text-zinc-600">
+                    <span>Título JORNAL OFICIAL (Pág. 2)</span>
+                    <span className="font-semibold text-zinc-800">
+                      {doc.settings.expedienteTitleSizePt ?? 34} pt
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={20}
+                    max={56}
+                    step={1}
+                    value={doc.settings.expedienteTitleSizePt ?? 34}
+                    onChange={(e) =>
+                      updateSettings({ expedienteTitleSizePt: Number(e.target.value) })
+                    }
+                    className="w-full accent-primary"
+                  />
+                </div>
+
+                <div className="space-y-1">
+                  <div className="flex justify-between text-[11px] text-zinc-600">
+                    <span>Brasão JORNAL OFICIAL (Pág. 2)</span>
+                    <span className="font-semibold text-zinc-800">
+                      {doc.settings.expedienteCrestPx ?? 56} px
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={32}
+                    max={96}
+                    step={2}
+                    value={doc.settings.expedienteCrestPx ?? 56}
+                    onChange={(e) =>
+                      updateSettings({ expedienteCrestPx: Number(e.target.value) })
+                    }
+                    className="w-full accent-primary"
+                  />
+                </div>
+
+                <div className="space-y-1">
+                  <div className="flex justify-between text-[11px] text-zinc-600">
+                    <span>Fonte dos cargos (Pág. 2)</span>
+                    <span className="font-semibold text-zinc-800">
+                      {(doc.settings.expedienteBodySizePt ?? 7.6).toFixed(1)} pt
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={6}
+                    max={10.5}
+                    step={0.2}
+                    value={doc.settings.expedienteBodySizePt ?? 7.6}
+                    onChange={(e) =>
+                      updateSettings({ expedienteBodySizePt: Number(e.target.value) })
+                    }
+                    className="w-full accent-primary"
+                  />
+                </div>
+              </div>
+
               {/* Brasão Oficial */}
               <div className="space-y-2 rounded-xl border border-zinc-200/80 bg-zinc-50/60 p-3">
                 <div className="flex items-center justify-between">

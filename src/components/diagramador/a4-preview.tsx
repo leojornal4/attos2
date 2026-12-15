@@ -394,15 +394,20 @@ function RunningHeader({
   doc: DiagramadorDocument;
   fontStack: string;
 }) {
-  const { metadata } = doc;
+  const { metadata, settings } = doc;
   const editionLabel = metadata.editionType.trim()
     ? `Edição nº ${metadata.editionNumber} - ${metadata.editionType.trim()}`
     : `Edição nº ${metadata.editionNumber}`;
+  const headerFontSize = settings.runningHeaderSizePt ?? 8.5;
+  const headerCrestPx = settings.runningHeaderCrestPx ?? 20;
 
   return (
     <div style={{ fontFamily: fontStack }} className="mb-3 select-none">
       <div className="h-[2.5px] w-full bg-black" />
-      <div className="flex items-center justify-between gap-2 py-1 text-[8.5pt] text-black">
+      <div
+        style={{ fontSize: `${headerFontSize}pt` }}
+        className="flex items-center justify-between gap-2 py-1 text-black"
+      >
         <span className="truncate font-semibold">
           {metadata.journalShortName} - {editionLabel}
         </span>
@@ -412,10 +417,11 @@ function RunningHeader({
             <img
               src={metadata.crestDataUrl}
               alt="Brasão"
-              className="h-5 w-5 object-contain"
+              style={{ height: `${headerCrestPx}px`, width: `${headerCrestPx}px` }}
+              className="object-contain"
             />
           ) : (
-            <DefaultCrestSvg size={18} light={false} />
+            <DefaultCrestSvg size={headerCrestPx} light={false} />
           )}
         </div>
         <span className="truncate text-right font-medium">
@@ -928,11 +934,17 @@ export function A4Preview({
           <RunningHeader doc={doc} fontStack={fontStack} />
 
           {/* Subtítulo + Cabeçalho JORNAL [BRASÃO] OFICIAL (fiel ao 1550.pdf) */}
-          <p className="mt-1 text-center text-[9.5pt] font-semibold uppercase tracking-[0.16em] text-black">
+          <p
+            style={{ fontSize: `${settings.expedienteHeaderSizePt ?? 9.5}pt` }}
+            className="mt-1 text-center font-semibold uppercase tracking-[0.16em] text-black"
+          >
             {metadata.stateHeader}
           </p>
           <div className="my-2 flex items-center justify-center gap-4 pb-1">
-            <span className="text-[34pt] font-black leading-none tracking-tight text-black">
+            <span
+              style={{ fontSize: `${settings.expedienteTitleSizePt ?? 34}pt` }}
+              className="font-black leading-none tracking-tight text-black"
+            >
               JORNAL
             </span>
             {metadata.crestDataUrl ? (
@@ -940,20 +952,28 @@ export function A4Preview({
               <img
                 src={metadata.crestDataUrl}
                 alt="Brasão"
-                className="h-14 w-14 object-contain"
+                style={{
+                  height: `${settings.expedienteCrestPx ?? 56}px`,
+                  width: `${settings.expedienteCrestPx ?? 56}px`,
+                }}
+                className="object-contain"
               />
             ) : (
-              <DefaultCrestSvg size={56} light={false} />
+              <DefaultCrestSvg size={settings.expedienteCrestPx ?? 56} light={false} />
             )}
-            <span className="text-[34pt] font-black leading-none tracking-tight text-black">
+            <span
+              style={{ fontSize: `${settings.expedienteTitleSizePt ?? 34}pt` }}
+              className="font-black leading-none tracking-tight text-black"
+            >
               OFICIAL
             </span>
           </div>
 
           {/* Fluxo em 2 colunas balanceadas exatamente como no modelo 1550.pdf */}
           <div
-            className="flex-1 overflow-hidden text-center text-[7.6pt] leading-[1.18]"
+            className="flex-1 overflow-hidden text-center leading-[1.18]"
             style={{
+              fontSize: `${settings.expedienteBodySizePt ?? 7.6}pt`,
               columnCount: 2,
               columnGap: "10mm",
               columnFill: "auto",

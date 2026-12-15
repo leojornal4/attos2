@@ -45,6 +45,12 @@ export interface DiagramadorSettings {
   coverLineGapPx?: number;
   coverFooterSizePt?: number;
   coverCrestSizeMm?: number;
+  runningHeaderSizePt?: number;
+  runningHeaderCrestPx?: number;
+  expedienteHeaderSizePt?: number;
+  expedienteTitleSizePt?: number;
+  expedienteCrestPx?: number;
+  expedienteBodySizePt?: number;
 }
 
 export interface DiagramadorMetadata {
@@ -106,6 +112,12 @@ export const DEFAULT_DIAGRAMADOR_SETTINGS: DiagramadorSettings = {
   coverLineGapPx: 8,
   coverFooterSizePt: 9.5,
   coverCrestSizeMm: 110,
+  runningHeaderSizePt: 8.5,
+  runningHeaderCrestPx: 20,
+  expedienteHeaderSizePt: 9.5,
+  expedienteTitleSizePt: 34,
+  expedienteCrestPx: 56,
+  expedienteBodySizePt: 7.6,
 };
 
 export function formatPortugueseFullDate(date = new Date()): string {
