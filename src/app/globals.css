@@ -147,9 +147,14 @@
 .gazette-content th,
 .gazette-content td {
   border: 1px solid #18181b;
-  padding: 3px 5px;
+  padding: 4px 6px;
   text-align: left;
-  vertical-align: top;
+  vertical-align: middle;
+}
+
+.gazette-content td p:last-child,
+.gazette-content th p:last-child {
+  margin-bottom: 0;
 }
 
 .gazette-content th {

@@ -433,6 +433,21 @@ export function A4Preview({
               : "hover:bg-blue-50/30 rounded-[2px] print:hover:bg-transparent";
 
             if (block.type === "section-box") {
+              const hAlign = block.horizontalAlign ?? "center";
+              const vAlign = block.verticalAlign ?? "middle";
+              const justifyClass =
+                vAlign === "top"
+                  ? "justify-start"
+                  : vAlign === "bottom"
+                  ? "justify-end"
+                  : "justify-center";
+              const textAlignClass =
+                hAlign === "left"
+                  ? "text-left"
+                  : hAlign === "right"
+                  ? "text-right"
+                  : "text-center";
+
               return (
                 <div
                   key={block.id}
@@ -442,7 +457,7 @@ export function A4Preview({
                     breakInside: "avoid",
                     breakAfter: "avoid",
                   }}
-                  className={`mb-2.5 border-[1.5px] border-black px-2 py-1.5 text-center transition ${selectionRing}`}
+                  className={`mb-2.5 flex min-h-[34px] flex-col border-[1.5px] border-black px-2 py-1.5 transition ${justifyClass} ${textAlignClass} ${selectionRing}`}
                 >
                   <div
                     contentEditable
@@ -477,6 +492,21 @@ export function A4Preview({
             }
 
             if (block.type === "act-category") {
+              const hAlign = block.horizontalAlign ?? "center";
+              const vAlign = block.verticalAlign ?? "middle";
+              const justifyClass =
+                vAlign === "top"
+                  ? "justify-start"
+                  : vAlign === "bottom"
+                  ? "justify-end"
+                  : "justify-center";
+              const textAlignClass =
+                hAlign === "left"
+                  ? "text-left"
+                  : hAlign === "right"
+                  ? "text-right"
+                  : "text-center";
+
               return (
                 <div
                   key={block.id}
@@ -494,7 +524,7 @@ export function A4Preview({
                     breakInside: "avoid",
                     breakAfter: "avoid",
                   }}
-                  className={`mb-2 cursor-text border border-black px-2 py-1 text-center text-[0.98em] font-bold uppercase leading-tight outline-none transition ${selectionRing}`}
+                  className={`mb-2 flex min-h-[28px] cursor-text flex-col border border-black px-2 py-1 text-[0.98em] font-bold uppercase leading-tight outline-none transition ${justifyClass} ${textAlignClass} ${selectionRing}`}
                 >
                   {block.title || "DECRETO"}
                 </div>

@@ -6,6 +6,9 @@ import {
   AlignJustify,
   AlignLeft,
   AlignRight,
+  AlignVerticalJustifyCenter,
+  AlignVerticalJustifyEnd,
+  AlignVerticalJustifyStart,
   ArrowDown,
   ArrowUp,
   Bold,
@@ -597,10 +600,88 @@ export function EditionLayoutEditor() {
     updateBlock(blockId, { html: container.innerHTML });
   }
 
+  function getA4SelectedTableCells(container: HTMLElement): HTMLTableCellElement[] {
+    const sel = window.getSelection();
+    if (!sel || sel.rangeCount === 0) return [];
+    const range = sel.getRangeAt(0);
+    if (!container.contains(range.commonAncestorContainer)) return [];
+
+    const findCell = (node: Node | null): HTMLTableCellElement | null => {
+      let curr: Node | null = node;
+      while (curr && curr !== container) {
+        if (curr instanceof HTMLTableCellElement) return curr;
+        curr = curr.parentNode;
+      }
+      return null;
+    };
+
+    const startCell = findCell(range.startContainer);
+    const endCell = findCell(range.endContainer);
+    if (startCell && endCell && startCell === endCell) {
+      return [startCell];
+    }
+
+    const hits = Array.from(container.querySelectorAll("td, th")).filter(
+      (el): el is HTMLTableCellElement =>
+        el instanceof HTMLTableCellElement && range.intersectsNode(el)
+    );
+    if (hits.length > 0) return hits;
+    return startCell ? [startCell] : [];
+  }
+
   function execOnA4(command: string) {
     const container = getActiveA4EditableContainer();
+
+    // Alinhamento horizontal também funciona para quadros (section-box / act-category) e células de tabela (td/th)
+    const alignMap: Record<string, "left" | "center" | "right" | "justify"> = {
+      justifyLeft: "left",
+      justifyCenter: "center",
+      justifyRight: "right",
+      justifyFull: "justify",
+    };
+
+    const targetAlign = alignMap[command];
+    if (targetAlign && !container && selectedBlock && selectedBlock.type !== "act-content") {
+      updateBlock(selectedBlock.id, {
+        horizontalAlign: targetAlign === "justify" ? "center" : targetAlign,
+      });
+      return;
+    }
+
+    if (targetAlign && container) {
+      const cells = getA4SelectedTableCells(container);
+      if (cells.length > 0) {
+        for (const cell of cells) {
+          cell.style.textAlign = targetAlign;
+          cell.querySelectorAll("p").forEach((p) => {
+            p.style.textAlign = targetAlign;
+          });
+        }
+        syncActiveA4Container(container);
+        return;
+      }
+    }
+
     document.execCommand(command, false);
     syncActiveA4Container(container);
+  }
+
+  function alignVerticalOnA4(align: "top" | "middle" | "bottom") {
+    const container = getActiveA4EditableContainer();
+    if (container) {
+      const cells = getA4SelectedTableCells(container);
+      if (cells.length > 0) {
+        for (const cell of cells) {
+          cell.style.verticalAlign = align;
+        }
+        syncActiveA4Container(container);
+        return;
+      }
+    }
+
+    if (selectedBlock && selectedBlock.type !== "act-content") {
+      updateBlock(selectedBlock.id, { verticalAlign: align });
+    }
   }
 
   function getA4SelectedParagraphs(container: HTMLElement): HTMLElement[] {
@@ -1651,6 +1732,34 @@ export function EditionLayoutEditor() {
                 title="Aumentar recuo (+5%)"
               >
                 <IndentIncrease className="h-3.5 w-3.5" />
+              </button>
+              <span className="mx-1 h-4 w-px bg-zinc-200" />
+              <button
+                type="button"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => alignVerticalOnA4("top")}
+                className="rounded-lg p-1.5 text-zinc-700 hover:bg-zinc-100"
+                title="Alinhar quadro no topo (vertical)"
+              >
+                <AlignVerticalJustifyStart className="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => alignVerticalOnA4("middle")}
+                className="rounded-lg p-1.5 text-zinc-700 hover:bg-zinc-100"
+                title="Centralizar quadro na vertical (meio)"
+              >
+                <AlignVerticalJustifyCenter className="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => alignVerticalOnA4("bottom")}
+                className="rounded-lg p-1.5 text-zinc-700 hover:bg-zinc-100"
+                title="Alinhar quadro na base (vertical)"
+              >
+                <AlignVerticalJustifyEnd className="h-3.5 w-3.5" />
               </button>
             </div>
 
