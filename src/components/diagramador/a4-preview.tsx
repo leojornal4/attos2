@@ -1,7 +1,11 @@
 "use client";
 
 import { useEffect, useRef, type CSSProperties } from "react";
-import type { DiagramadorBlock, DiagramadorDocument } from "@/types/diagramador";
+import type {
+  DiagramadorBlock,
+  DiagramadorDocument,
+  DiagramadorMetadata,
+} from "@/types/diagramador";
 
 interface A4PreviewProps {
   doc: DiagramadorDocument;
@@ -9,6 +13,7 @@ interface A4PreviewProps {
   selectedBlockId: string | null;
   onSelectBlock: (id: string) => void;
   onUpdateBlock: (id: string, patch: Partial<DiagramadorBlock>) => void;
+  onUpdateMetadata: (patch: Partial<DiagramadorMetadata>) => void;
 }
 
 function EditableActBlock({
@@ -241,6 +246,7 @@ export function A4Preview({
   selectedBlockId,
   onSelectBlock,
   onUpdateBlock,
+  onUpdateMetadata,
 }: A4PreviewProps) {
   const { metadata, settings, expediente, blocks } = doc;
   const fontStack = getFontStack(settings.fontFamily);
@@ -284,20 +290,65 @@ export function A4Preview({
             />
           ) : (
             <div className="flex h-full flex-col justify-between px-[12mm] py-[11mm] text-white">
-              {/* Topo oficial da capa */}
-              <div className="flex flex-col items-center text-center">
-                <div className="mb-3 h-[4mm] w-full bg-white" />
-                <p className="text-[10.5pt] font-semibold uppercase tracking-[0.14em] text-white/95">
+              {/* Topo oficial da capa (editável diretamente no clique!) */}
+              <div
+                className="flex flex-col items-center text-center"
+                style={{ gap: `${settings.coverLineGapPx ?? 8}px` }}
+              >
+                <div className="mb-1 h-[4mm] w-full bg-white" />
+                <p
+                  contentEditable
+                  suppressContentEditableWarning
+                  onBlur={(e) =>
+                    onUpdateMetadata({
+                      stateHeader: e.currentTarget.textContent?.trim() || "",
+                    })
+                  }
+                  style={{
+                    fontSize: `${settings.coverHeaderSizePt ?? 10.5}pt`,
+                    letterSpacing: `${settings.coverHeaderTrackingEm ?? 0.14}em`,
+                  }}
+                  className="w-full cursor-text rounded px-1 font-semibold uppercase text-white/95 outline-none transition hover:bg-white/10 focus:bg-white/15 focus:ring-1 focus:ring-white/70 print:hover:bg-transparent"
+                  title="Clique para editar o cabeçalho da capa"
+                >
                   {metadata.stateHeader}
                 </p>
-                <h1 className="mt-1 text-[52pt] font-black leading-[0.98] tracking-[-0.02em] text-white">
+                <h1
+                  contentEditable
+                  suppressContentEditableWarning
+                  onBlur={(e) =>
+                    onUpdateMetadata({
+                      journalTitle: e.currentTarget.textContent?.trim() || "",
+                    })
+                  }
+                  style={{
+                    fontSize: `${settings.coverTitleSizePt ?? 52}pt`,
+                    letterSpacing: `${settings.coverTitleTrackingEm ?? -0.02}em`,
+                  }}
+                  className="w-full cursor-text rounded px-1 font-black leading-[0.98] text-white outline-none transition hover:bg-white/10 focus:bg-white/15 focus:ring-1 focus:ring-white/70 print:hover:bg-transparent"
+                  title="Clique para editar o título principal da capa"
+                >
                   {metadata.journalTitle}
                 </h1>
-                <p className="mt-2 text-[9.5pt] font-medium text-white/95">
-                  {editionLine} | {metadata.yearLabel} | {metadata.dateLabel} |{" "}
-                  {metadata.distributionLabel}
+                <p
+                  contentEditable
+                  suppressContentEditableWarning
+                  onBlur={(e) =>
+                    onUpdateMetadata({
+                      customCoverMetaLine: e.currentTarget.textContent?.trim() || "",
+                    })
+                  }
+                  style={{
+                    fontSize: `${settings.coverMetaSizePt ?? 9.5}pt`,
+                  }}
+                  className="w-full cursor-text rounded px-1 font-medium text-white/95 outline-none transition hover:bg-white/10 focus:bg-white/15 focus:ring-1 focus:ring-white/70 print:hover:bg-transparent"
+                  title="Clique para editar a linha de edição, ano e data"
+                >
+                  {metadata.customCoverMetaLine && metadata.customCoverMetaLine.trim().length > 0
+                    ? metadata.customCoverMetaLine
+                    : `${editionLine} | ${metadata.yearLabel} | ${metadata.dateLabel} | ${metadata.distributionLabel}`}
                 </p>
-                <div className="mt-2.5 h-[1.5px] w-full bg-white/90" />
+                <div className="mt-1 h-[1.5px] w-full bg-white/90" />
               </div>
 
               {/* Brasão central */}
@@ -307,22 +358,54 @@ export function A4Preview({
                   <img
                     src={metadata.crestDataUrl}
                     alt="Brasão Oficial"
-                    className="max-h-[115mm] max-w-[115mm] object-contain drop-shadow-sm"
+                    style={{
+                      maxHeight: `${settings.coverCrestSizeMm ?? 110}mm`,
+                      maxWidth: `${settings.coverCrestSizeMm ?? 110}mm`,
+                    }}
+                    className="object-contain drop-shadow-sm"
                   />
                 ) : (
                   <div className="flex flex-col items-center gap-3">
-                    <DefaultCrestSvg size={220} light />
+                    <DefaultCrestSvg
+                      size={Math.round((settings.coverCrestSizeMm ?? 110) * 2)}
+                      light
+                    />
                     <span className="rounded-full bg-white/15 px-3 py-1 text-[8.5pt] text-white/80 print:hidden">
-                      Você pode enviar o PNG oficial do Brasão na aba &ldquo;Capa &amp; Edição&rdquo;
+                      Você pode enviar o PNG oficial do Brasão na aba &ldquo;Capa&rdquo;
                     </span>
                   </div>
                 )}
               </div>
 
-              {/* Rodapé da capa */}
-              <div className="text-center text-[9.5pt] text-white/95">
-                Disponível para download em:{" "}
-                <span className="font-semibold">{metadata.downloadUrl}</span>
+              {/* Rodapé da capa (editável diretamente no clique!) */}
+              <div
+                style={{ fontSize: `${settings.coverFooterSizePt ?? 9.5}pt` }}
+                className="text-center text-white/95"
+              >
+                <span
+                  contentEditable
+                  suppressContentEditableWarning
+                  onBlur={(e) =>
+                    onUpdateMetadata({
+                      coverFooterPrefix: e.currentTarget.textContent?.trim() || "",
+                    })
+                  }
+                  className="cursor-text rounded px-1 outline-none hover:bg-white/10 focus:bg-white/15"
+                >
+                  {metadata.coverFooterPrefix ?? "Disponível para download em:"}
+                </span>{" "}
+                <span
+                  contentEditable
+                  suppressContentEditableWarning
+                  onBlur={(e) =>
+                    onUpdateMetadata({
+                      downloadUrl: e.currentTarget.textContent?.trim() || "",
+                    })
+                  }
+                  className="cursor-text rounded px-1 font-semibold outline-none hover:bg-white/10 focus:bg-white/15"
+                >
+                  {metadata.downloadUrl}
+                </span>
               </div>
             </div>
           )}

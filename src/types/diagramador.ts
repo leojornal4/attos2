@@ -35,6 +35,14 @@ export interface DiagramadorSettings {
   includeExpediente: boolean;
   includeBackCover: boolean;
   coverColor: string;
+  coverHeaderSizePt?: number;
+  coverHeaderTrackingEm?: number;
+  coverTitleSizePt?: number;
+  coverTitleTrackingEm?: number;
+  coverMetaSizePt?: number;
+  coverLineGapPx?: number;
+  coverFooterSizePt?: number;
+  coverCrestSizeMm?: number;
 }
 
 export interface DiagramadorMetadata {
@@ -46,6 +54,8 @@ export interface DiagramadorMetadata {
   yearLabel: string;
   dateLabel: string;
   distributionLabel: string;
+  customCoverMetaLine?: string;
+  coverFooterPrefix?: string;
   downloadUrl: string;
   crestDataUrl: string | null;
   customCoverDataUrl: string | null;
@@ -86,6 +96,14 @@ export const DEFAULT_DIAGRAMADOR_SETTINGS: DiagramadorSettings = {
   includeExpediente: true,
   includeBackCover: false,
   coverColor: "#0B63A8",
+  coverHeaderSizePt: 10.5,
+  coverHeaderTrackingEm: 0.14,
+  coverTitleSizePt: 52,
+  coverTitleTrackingEm: -0.02,
+  coverMetaSizePt: 9.5,
+  coverLineGapPx: 8,
+  coverFooterSizePt: 9.5,
+  coverCrestSizeMm: 110,
 };
 
 export function formatPortugueseFullDate(date = new Date()): string {

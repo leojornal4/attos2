@@ -1735,6 +1735,49 @@ export function EditionLayoutEditor() {
                 />
               </div>
 
+              <div className="grid grid-cols-2 gap-2">
+                <div className="space-y-1">
+                  <label className="text-[11px] font-medium text-zinc-500">
+                    Título Principal
+                  </label>
+                  <Input
+                    value={doc.metadata.journalTitle}
+                    onChange={(e) => updateMetadata({ journalTitle: e.target.value })}
+                    placeholder="JORNAL OFICIAL"
+                    className="h-8 text-xs"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label className="text-[11px] font-medium text-zinc-500">
+                    Distribuição
+                  </label>
+                  <Input
+                    value={doc.metadata.distributionLabel}
+                    onChange={(e) =>
+                      updateMetadata({
+                        distributionLabel: e.target.value,
+                        customCoverMetaLine: "",
+                      })
+                    }
+                    placeholder="Distribuição Gratuita"
+                    className="h-8 text-xs"
+                  />
+                </div>
+              </div>
+
+              {doc.metadata.customCoverMetaLine && (
+                <div className="flex items-center justify-between rounded-lg border border-blue-200 bg-blue-50/70 px-2.5 py-1.5 text-[11px] text-blue-800">
+                  <span>Linha da capa editada manualmente</span>
+                  <button
+                    type="button"
+                    onClick={() => updateMetadata({ customCoverMetaLine: "" })}
+                    className="font-semibold underline"
+                  >
+                    Sincronizar
+                  </button>
+                </div>
+              )}
+
               <div className="space-y-1">
                 <label className="text-[11px] font-medium text-zinc-500">
                   Site / Rodapé de Download
@@ -1744,6 +1787,173 @@ export function EditionLayoutEditor() {
                   onChange={(e) => updateMetadata({ downloadUrl: e.target.value })}
                   className="h-8 text-xs"
                 />
+              </div>
+
+              {/* Tipografia, Tamanhos e Espaçamento da Capa */}
+              <div className="space-y-2.5 rounded-xl border border-zinc-200/80 bg-zinc-50/60 p-3">
+                <p className="text-[11px] font-semibold uppercase tracking-wider text-zinc-500">
+                  Tamanhos &amp; Espaçamento da Capa
+                </p>
+
+                <div className="space-y-1">
+                  <div className="flex justify-between text-[11px] text-zinc-600">
+                    <span>Cabeçalho (Estado/Prefeitura)</span>
+                    <span className="font-semibold text-zinc-800">
+                      {(doc.settings.coverHeaderSizePt ?? 10.5).toFixed(1)} pt
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={7}
+                    max={16}
+                    step={0.5}
+                    value={doc.settings.coverHeaderSizePt ?? 10.5}
+                    onChange={(e) =>
+                      updateSettings({ coverHeaderSizePt: Number(e.target.value) })
+                    }
+                    className="w-full accent-primary"
+                  />
+                </div>
+
+                <div className="space-y-1">
+                  <div className="flex justify-between text-[11px] text-zinc-600">
+                    <span>Espaço entre letras (Cabeçalho)</span>
+                    <span className="font-semibold text-zinc-800">
+                      {(doc.settings.coverHeaderTrackingEm ?? 0.14).toFixed(2)} em
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0}
+                    max={0.35}
+                    step={0.01}
+                    value={doc.settings.coverHeaderTrackingEm ?? 0.14}
+                    onChange={(e) =>
+                      updateSettings({ coverHeaderTrackingEm: Number(e.target.value) })
+                    }
+                    className="w-full accent-primary"
+                  />
+                </div>
+
+                <div className="space-y-1">
+                  <div className="flex justify-between text-[11px] text-zinc-600">
+                    <span>Título (JORNAL OFICIAL)</span>
+                    <span className="font-semibold text-zinc-800">
+                      {doc.settings.coverTitleSizePt ?? 52} pt
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={32}
+                    max={76}
+                    step={1}
+                    value={doc.settings.coverTitleSizePt ?? 52}
+                    onChange={(e) =>
+                      updateSettings({ coverTitleSizePt: Number(e.target.value) })
+                    }
+                    className="w-full accent-primary"
+                  />
+                </div>
+
+                <div className="space-y-1">
+                  <div className="flex justify-between text-[11px] text-zinc-600">
+                    <span>Espaço entre letras (Título)</span>
+                    <span className="font-semibold text-zinc-800">
+                      {(doc.settings.coverTitleTrackingEm ?? -0.02).toFixed(2)} em
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={-0.06}
+                    max={0.15}
+                    step={0.01}
+                    value={doc.settings.coverTitleTrackingEm ?? -0.02}
+                    onChange={(e) =>
+                      updateSettings({ coverTitleTrackingEm: Number(e.target.value) })
+                    }
+                    className="w-full accent-primary"
+                  />
+                </div>
+
+                <div className="space-y-1">
+                  <div className="flex justify-between text-[11px] text-zinc-600">
+                    <span>Linha Edição / Ano / Data</span>
+                    <span className="font-semibold text-zinc-800">
+                      {(doc.settings.coverMetaSizePt ?? 9.5).toFixed(1)} pt
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={7}
+                    max={15}
+                    step={0.5}
+                    value={doc.settings.coverMetaSizePt ?? 9.5}
+                    onChange={(e) =>
+                      updateSettings({ coverMetaSizePt: Number(e.target.value) })
+                    }
+                    className="w-full accent-primary"
+                  />
+                </div>
+
+                <div className="space-y-1">
+                  <div className="flex justify-between text-[11px] text-zinc-600">
+                    <span>Espaço vertical entre linhas</span>
+                    <span className="font-semibold text-zinc-800">
+                      {doc.settings.coverLineGapPx ?? 8} px
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0}
+                    max={28}
+                    step={1}
+                    value={doc.settings.coverLineGapPx ?? 8}
+                    onChange={(e) =>
+                      updateSettings({ coverLineGapPx: Number(e.target.value) })
+                    }
+                    className="w-full accent-primary"
+                  />
+                </div>
+
+                <div className="space-y-1">
+                  <div className="flex justify-between text-[11px] text-zinc-600">
+                    <span>Tamanho do Brasão</span>
+                    <span className="font-semibold text-zinc-800">
+                      {doc.settings.coverCrestSizeMm ?? 110} mm
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={50}
+                    max={160}
+                    step={5}
+                    value={doc.settings.coverCrestSizeMm ?? 110}
+                    onChange={(e) =>
+                      updateSettings({ coverCrestSizeMm: Number(e.target.value) })
+                    }
+                    className="w-full accent-primary"
+                  />
+                </div>
+
+                <div className="space-y-1">
+                  <div className="flex justify-between text-[11px] text-zinc-600">
+                    <span>Rodapé da Capa</span>
+                    <span className="font-semibold text-zinc-800">
+                      {(doc.settings.coverFooterSizePt ?? 9.5).toFixed(1)} pt
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={7}
+                    max={14}
+                    step={0.5}
+                    value={doc.settings.coverFooterSizePt ?? 9.5}
+                    onChange={(e) =>
+                      updateSettings({ coverFooterSizePt: Number(e.target.value) })
+                    }
+                    className="w-full accent-primary"
+                  />
+                </div>
               </div>
 
               {/* Brasão Oficial */}
@@ -2054,6 +2264,7 @@ export function EditionLayoutEditor() {
               selectedBlockId={selectedBlockId}
               onSelectBlock={(id) => setSelectedBlockId(id)}
               onUpdateBlock={updateBlock}
+              onUpdateMetadata={updateMetadata}
             />
           </div>
         </div>
