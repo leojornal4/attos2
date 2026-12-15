@@ -470,37 +470,58 @@ export function EditionLayoutEditor() {
 
   async function handleEmbedPdfPages(files: FileList | null) {
     if (!files || files.length === 0) return;
-    const file = files[0];
+    const fileList = Array.from(files);
     setImporting("embed-pdf");
     try {
-      const rendered = await renderPdfPagesAsImages(file, 2.0);
-      if (rendered.pageImages.length === 0) {
-        flashStatus("Nenhuma página pôde ser renderizada do PDF.");
+      const renderedDocs: { fileName: string; pageCount: number; pageImages: string[] }[] = [];
+      let totalPages = 0;
+
+      for (const file of fileList) {
+        const rendered = await renderPdfPagesAsImages(file, 2.0);
+        if (rendered.pageImages.length > 0) {
+          renderedDocs.push(rendered);
+          totalPages += rendered.pageImages.length;
+        }
+      }
+
+      if (renderedDocs.length === 0) {
+        flashStatus("Nenhuma página pôde ser renderizada dos PDFs selecionados.");
         return;
       }
 
-      const imgsHtml = rendered.pageImages
-        .map(
-          (src, idx) =>
-            `<img src="${src}" alt="${rendered.fileName} - Página ${idx + 1}" />`
-        )
+      const embedsHtml = renderedDocs
+        .map((rendered) => {
+          const imgsHtml = rendered.pageImages
+            .map(
+              (src, idx) =>
+                `<img src="${src}" alt="${rendered.fileName} - Página ${idx + 1}" />`
+            )
+            .join("");
+          return `<div class="gazette-pdf-embed" contenteditable="false" data-pdf-name="${rendered.fileName.replace(/"/g, "")}">${imgsHtml}</div>`;
+        })
         .join("");
-      const embedHtml = `<div class="gazette-pdf-embed" contenteditable="false" data-pdf-name="${rendered.fileName.replace(/"/g, "")}">${imgsHtml}</div><p><br></p>`;
+
+      const fullEmbedHtml = `${embedsHtml}<p><br></p>`;
 
       const container = savedA4ContainerRef.current;
       const range = savedA4RangeRef.current;
+
+      const summaryLabel =
+        renderedDocs.length === 1
+          ? `PDF "${renderedDocs[0].fileName}" (${totalPages} pág.)`
+          : `${renderedDocs.length} PDFs (${totalPages} pág. no total)`;
 
       if (!embedAsNewBlockRef.current && container && range && document.body.contains(container)) {
         const blockId = container.getAttribute("data-diagramador-block-id");
         if (blockId) {
           const temp = document.createElement("div");
-          temp.innerHTML = embedHtml;
+          temp.innerHTML = fullEmbedHtml;
           const frag = document.createDocumentFragment();
           while (temp.firstChild) {
             frag.appendChild(temp.firstChild);
           }
 
-          // Insere logo após o bloco/parágrafo onde o cursor está (para não quebrar no meio de uma frase)
+          // Insere logo após o bloco/parágrafo onde o cursor está
           let anchorNode: Node | null = range.endContainer;
           while (anchorNode && anchorNode.parentNode !== container) {
             anchorNode = anchorNode.parentNode;
@@ -512,40 +533,41 @@ export function EditionLayoutEditor() {
           }
 
           updateBlock(blockId, { html: container.innerHTML });
-          flashStatus(
-            `PDF "${rendered.fileName}" (${rendered.pageCount} pág.) inserido na largura da coluna.`
-          );
+          flashStatus(`${summaryLabel} inserido(s) na largura da coluna.`);
           return;
         }
       }
 
-      // Fallback ou quando clicado em "+ Anexo PDF": cria bloco dedicado logo após o bloco selecionado
-      const newId = `blk-pdf-${Date.now()}`;
-      const newBlock: DiagramadorBlock = {
-        id: newId,
+      // Quando clicado em "+ Anexar PDFs" ou sem cursor ativo: cria bloco(s) dedicado(s)
+      const newBlocks: DiagramadorBlock[] = renderedDocs.map((rendered, idx) => ({
+        id: `blk-pdf-${Date.now()}-${idx}`,
         type: "act-content",
-        html: embedHtml,
-      };
+        html: `<div class="gazette-pdf-embed" contenteditable="false" data-pdf-name="${rendered.fileName.replace(/"/g, "")}">${rendered.pageImages
+          .map(
+            (src, pIdx) =>
+              `<img src="${src}" alt="${rendered.fileName} - Página ${pIdx + 1}" />`
+          )
+          .join("")}</div><p><br></p>`,
+      }));
+
       setDoc((prev) => {
         const idx = selectedBlockId
           ? prev.blocks.findIndex((b) => b.id === selectedBlockId)
           : -1;
         if (idx >= 0) {
           const next = [...prev.blocks];
-          next.splice(idx + 1, 0, newBlock);
+          next.splice(idx + 1, 0, ...newBlocks);
           return { ...prev, blocks: next };
         }
-        return { ...prev, blocks: [...prev.blocks, newBlock] };
+        return { ...prev, blocks: [...prev.blocks, ...newBlocks] };
       });
-      setSelectedBlockId(newId);
-      flashStatus(
-        `PDF "${rendered.fileName}" (${rendered.pageCount} pág.) inserido como bloco na coluna.`
-      );
+      setSelectedBlockId(newBlocks[0]?.id ?? null);
+      flashStatus(`${summaryLabel} inserido(s) como bloco(s) na coluna.`);
     } catch (err) {
       flashStatus(
         err instanceof Error
           ? `Erro ao inserir PDF: ${err.message}`
-          : "Não foi possível renderizar o PDF."
+          : "Não foi possível renderizar os PDFs."
       );
     } finally {
       setImporting(null);
@@ -924,6 +946,7 @@ export function EditionLayoutEditor() {
         ref={embedPdfInputRef}
         type="file"
         accept="application/pdf,.pdf"
+        multiple
         className="hidden"
         onChange={(e) => void handleEmbedPdfPages(e.target.files)}
       />
@@ -2239,14 +2262,14 @@ export function EditionLayoutEditor() {
                 onMouseDown={(e) => e.preventDefault()}
                 onClick={() => triggerEmbedPdf(false)}
                 className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-rose-50/90 px-2 py-1 text-[11px] font-semibold text-rose-700 transition hover:bg-rose-100 disabled:opacity-50"
-                title="Inserir arquivo PDF completo aqui (todas as páginas ajustadas à largura da coluna)"
+                title="Inserir um ou vários arquivos PDF completos aqui (todas as páginas ajustadas à largura da coluna)"
               >
                 {importing === "embed-pdf" ? (
                   <Loader2 className="h-3 w-3 animate-spin" />
                 ) : (
                   <FileUp className="h-3 w-3" />
                 )}
-                Inserir PDF
+                Inserir PDFs
               </button>
             </div>
 
