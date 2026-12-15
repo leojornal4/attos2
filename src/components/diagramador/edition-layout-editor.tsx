@@ -30,7 +30,6 @@ import {
   Pilcrow,
   Plus,
   RotateCcw,
-  SlidersHorizontal,
   Sparkles,
   Table2,
   Trash2,
@@ -72,10 +71,18 @@ function RichBlockEditor({
   onChange: (nextHtml: string) => void;
 }) {
   const editorRef = useRef<HTMLDivElement | null>(null);
+  const initializedRef = useRef<boolean>(false);
   const lastExternalHtml = useRef<string>(html);
 
   useEffect(() => {
-    if (editorRef.current && html !== lastExternalHtml.current) {
+    if (!editorRef.current) return;
+    if (!initializedRef.current) {
+      editorRef.current.innerHTML = html;
+      lastExternalHtml.current = html;
+      initializedRef.current = true;
+      return;
+    }
+    if (html !== lastExternalHtml.current) {
       editorRef.current.innerHTML = html;
       lastExternalHtml.current = html;
     }
@@ -283,7 +290,6 @@ function RichBlockEditor({
           } as React.CSSProperties
         }
         onInput={() => commitHtml()}
-        dangerouslySetInnerHTML={{ __html: html }}
         className="gazette-content max-h-64 min-h-[150px] overflow-y-auto p-3 text-xs leading-relaxed text-zinc-800 outline-none focus:bg-blue-50/15"
       />
     </div>
@@ -298,7 +304,6 @@ export function EditionLayoutEditor() {
   const [importing, setImporting] = useState<"word" | "pdf" | null>(null);
   const [importMode, setImportMode] = useState<"replace" | "append">("replace");
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
-  const [showFineTuning, setShowFineTuning] = useState(false);
   const [showExpedienteFields, setShowExpedienteFields] = useState(false);
 
   const wordInputRef = useRef<HTMLInputElement | null>(null);
@@ -1225,69 +1230,81 @@ export function EditionLayoutEditor() {
                 </div>
               </div>
 
-              {/* Ajustes Finos expansível */}
-              <div className="rounded-xl border border-zinc-200/80 bg-zinc-50/60 p-3">
-                <button
-                  type="button"
-                  onClick={() => setShowFineTuning((v) => !v)}
-                  className="flex w-full items-center justify-between text-xs font-semibold text-zinc-700"
-                >
-                  <span className="flex items-center gap-1.5">
-                    <SlidersHorizontal className="h-3.5 w-3.5 text-zinc-500" />
-                    Ajustes Finos (Margens e Colunas)
-                  </span>
-                  <span className="text-[11px] text-zinc-400">
-                    {showFineTuning ? "Ocultar" : "Abrir"}
-                  </span>
-                </button>
+              {/* Margens da Página (visíveis direto) */}
+              <div className="space-y-2.5 rounded-xl border border-zinc-200/80 bg-zinc-50/60 p-3">
+                <p className="text-[11px] font-semibold uppercase tracking-wider text-zinc-500">
+                  Margens da Página
+                </p>
 
-                {showFineTuning && (
-                  <div className="mt-3 space-y-3 border-t border-zinc-200/80 pt-3">
-                    <div className="space-y-1">
-                      <div className="flex justify-between text-[11px] text-zinc-600">
-                        <span>Margem da página</span>
-                        <span className="font-semibold">{doc.settings.marginMm} mm</span>
-                      </div>
-                      <input
-                        type="range"
-                        min={8}
-                        max={18}
-                        step={1}
-                        value={doc.settings.marginMm}
-                        onChange={(e) => updateSettings({ marginMm: Number(e.target.value) })}
-                        className="w-full accent-primary"
-                      />
-                    </div>
-
-                    <div className="space-y-1">
-                      <div className="flex justify-between text-[11px] text-zinc-600">
-                        <span>Espaço entre colunas</span>
-                        <span className="font-semibold">{doc.settings.columnGapMm} mm</span>
-                      </div>
-                      <input
-                        type="range"
-                        min={4}
-                        max={10}
-                        step={0.5}
-                        value={doc.settings.columnGapMm}
-                        onChange={(e) =>
-                          updateSettings({ columnGapMm: Number(e.target.value) })
-                        }
-                        className="w-full accent-primary"
-                      />
-                    </div>
-
-                    <label className="flex cursor-pointer items-center justify-between text-xs text-zinc-700">
-                      <span>Linha divisória entre colunas</span>
-                      <input
-                        type="checkbox"
-                        checked={doc.settings.columnRule}
-                        onChange={(e) => updateSettings({ columnRule: e.target.checked })}
-                        className="h-4 w-4 rounded accent-primary"
-                      />
-                    </label>
+                <div className="space-y-1">
+                  <div className="flex justify-between text-[11px] text-zinc-600">
+                    <span>Laterais (Esq. / Dir.)</span>
+                    <span className="font-semibold text-zinc-800">
+                      {doc.settings.marginHorizontalMm ?? doc.settings.marginMm} mm
+                    </span>
                   </div>
-                )}
+                  <input
+                    type="range"
+                    min={6}
+                    max={25}
+                    step={1}
+                    value={doc.settings.marginHorizontalMm ?? doc.settings.marginMm}
+                    onChange={(e) =>
+                      updateSettings({ marginHorizontalMm: Number(e.target.value) })
+                    }
+                    className="w-full accent-primary"
+                  />
+                </div>
+
+                <div className="space-y-1">
+                  <div className="flex justify-between text-[11px] text-zinc-600">
+                    <span>Superior / Inferior</span>
+                    <span className="font-semibold text-zinc-800">
+                      {doc.settings.marginVerticalMm ?? doc.settings.marginMm} mm
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={6}
+                    max={25}
+                    step={1}
+                    value={doc.settings.marginVerticalMm ?? doc.settings.marginMm}
+                    onChange={(e) =>
+                      updateSettings({ marginVerticalMm: Number(e.target.value) })
+                    }
+                    className="w-full accent-primary"
+                  />
+                </div>
+
+                <div className="space-y-1">
+                  <div className="flex justify-between text-[11px] text-zinc-600">
+                    <span>Espaço entre colunas</span>
+                    <span className="font-semibold text-zinc-800">
+                      {doc.settings.columnGapMm} mm
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={4}
+                    max={12}
+                    step={0.5}
+                    value={doc.settings.columnGapMm}
+                    onChange={(e) =>
+                      updateSettings({ columnGapMm: Number(e.target.value) })
+                    }
+                    className="w-full accent-primary"
+                  />
+                </div>
+
+                <label className="flex cursor-pointer items-center justify-between pt-1 text-xs text-zinc-700">
+                  <span>Linha divisória entre colunas</span>
+                  <input
+                    type="checkbox"
+                    checked={doc.settings.columnRule}
+                    onChange={(e) => updateSettings({ columnRule: e.target.checked })}
+                    className="h-4 w-4 rounded accent-primary"
+                  />
+                </label>
               </div>
             </div>
           )}

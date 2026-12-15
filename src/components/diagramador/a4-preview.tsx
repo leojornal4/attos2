@@ -23,10 +23,18 @@ function EditableActBlock({
   onChangeHtml: (nextHtml: string) => void;
 }) {
   const ref = useRef<HTMLDivElement | null>(null);
+  const initializedRef = useRef<boolean>(false);
   const lastHtmlRef = useRef<string>(block.html);
 
   useEffect(() => {
-    if (ref.current && block.html !== lastHtmlRef.current) {
+    if (!ref.current) return;
+    if (!initializedRef.current) {
+      ref.current.innerHTML = block.html;
+      lastHtmlRef.current = block.html;
+      initializedRef.current = true;
+      return;
+    }
+    if (block.html !== lastHtmlRef.current) {
       ref.current.innerHTML = block.html;
       lastHtmlRef.current = block.html;
     }
@@ -53,7 +61,6 @@ function EditableActBlock({
           ? "ring-2 ring-primary/50 ring-offset-2"
           : "hover:bg-blue-50/25 focus:ring-2 focus:ring-primary/50"
       }`}
-      dangerouslySetInnerHTML={{ __html: block.html }}
     />
   );
 }
@@ -327,7 +334,7 @@ export function A4Preview({
         <section
           className="gazette-sheet relative flex h-[297mm] w-[210mm] shrink-0 flex-col bg-white text-black shadow-[0_12px_40px_rgba(15,23,42,0.16)] print:shadow-none"
           style={{
-            padding: `${settings.marginMm}mm`,
+            padding: `${settings.marginVerticalMm ?? settings.marginMm}mm ${settings.marginHorizontalMm ?? settings.marginMm}mm`,
             fontFamily: fontStack,
           }}
         >
@@ -405,7 +412,7 @@ export function A4Preview({
       <section
         className="gazette-sheet gazette-flow-sheet relative flex min-h-[297mm] w-[210mm] shrink-0 flex-col bg-white text-black shadow-[0_12px_40px_rgba(15,23,42,0.16)] print:shadow-none"
         style={{
-          padding: `${settings.marginMm}mm`,
+          padding: `${settings.marginVerticalMm ?? settings.marginMm}mm ${settings.marginHorizontalMm ?? settings.marginMm}mm`,
           fontFamily: fontStack,
         }}
       >

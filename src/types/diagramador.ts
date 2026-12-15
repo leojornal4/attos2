@@ -23,6 +23,8 @@ export interface DiagramadorSettings {
   paragraphSpacingPx: number;
   columnGapMm: number;
   marginMm: number;
+  marginHorizontalMm?: number;
+  marginVerticalMm?: number;
   textAlign: DiagramadorAlignment;
   columnRule: boolean;
   ementaIndentPercent: number;
@@ -72,6 +74,8 @@ export const DEFAULT_DIAGRAMADOR_SETTINGS: DiagramadorSettings = {
   paragraphSpacingPx: 6,
   columnGapMm: 6,
   marginMm: 12,
+  marginHorizontalMm: 12,
+  marginVerticalMm: 12,
   textAlign: "justify",
   columnRule: false,
   ementaIndentPercent: 35,
