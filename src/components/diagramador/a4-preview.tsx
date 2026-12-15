@@ -1,0 +1,465 @@
+"use client";
+
+import type { CSSProperties } from "react";
+import type { DiagramadorDocument } from "@/types/diagramador";
+
+interface A4PreviewProps {
+  doc: DiagramadorDocument;
+  zoom: number;
+  selectedBlockId: string | null;
+  onSelectBlock: (id: string) => void;
+}
+
+function getFontStack(fontFamily: DiagramadorDocument["settings"]["fontFamily"]): string {
+  switch (fontFamily) {
+    case "Calibri":
+      return 'Calibri, "Carlito", "Segoe UI", Arial, sans-serif';
+    case "Arial":
+      return 'Arial, "Helvetica Neue", Helvetica, sans-serif';
+    case "Times New Roman":
+      return '"Times New Roman", Times, Georgia, serif';
+  }
+}
+
+function DefaultCrestSvg({ size = 180, light = true }: { size?: number; light?: boolean }) {
+  return (
+    <svg
+      width={size}
+      height={size * 1.08}
+      viewBox="0 0 200 216"
+      fill="none"
+      xmlns="http://www.w3.org/2000/svg"
+      aria-label="Brasão Oficial"
+    >
+      {/* Coroa mural estilizada */}
+      <path
+        d="M52 46H148V30H134V38H120V26H104V38H96V26H80V38H66V30H52V46Z"
+        fill={light ? "#FFFFFF" : "#18181B"}
+        fillOpacity={light ? "0.95" : "0.9"}
+      />
+      <rect
+        x="48"
+        y="46"
+        width="104"
+        height="8"
+        rx="2"
+        fill={light ? "#FFFFFF" : "#18181B"}
+        fillOpacity={light ? "0.95" : "0.9"}
+      />
+      {/* Escudo */}
+      <path
+        d="M46 60H154V126C154 159 128 182 100 194C72 182 46 159 46 126V60Z"
+        fill={light ? "rgba(255,255,255,0.14)" : "#F4F4F5"}
+        stroke={light ? "#FFFFFF" : "#18181B"}
+        strokeWidth="4"
+      />
+      {/* Faixas internas */}
+      <path
+        d="M48 62H152V96H48V62Z"
+        fill={light ? "#D92626" : "#27272A"}
+        fillOpacity={light ? "0.92" : "0.14"}
+      />
+      <path
+        d="M48 96H152V134H48V96Z"
+        fill={light ? "#0A5FA3" : "#27272A"}
+        fillOpacity={light ? "0.95" : "0.08"}
+      />
+      <path
+        d="M48 134H152V144C149 166 125 182 100 192C75 182 51 166 48 144V134Z"
+        fill={light ? "#168A43" : "#27272A"}
+        fillOpacity={light ? "0.92" : "0.18"}
+      />
+      <line x1="48" y1="96" x2="152" y2="96" stroke={light ? "#FFFFFF" : "#18181B"} strokeWidth="2.5" />
+      <line x1="48" y1="134" x2="152" y2="134" stroke={light ? "#FACC15" : "#18181B"} strokeWidth="3" />
+      <text
+        x="100"
+        y="86"
+        textAnchor="middle"
+        fill={light ? "#FFFFFF" : "#18181B"}
+        fontSize="18"
+        fontWeight="700"
+        fontFamily="Georgia, serif"
+      >
+        IHS
+      </text>
+      <text
+        x="100"
+        y="123"
+        textAnchor="middle"
+        fill={light ? "#FFFFFF" : "#18181B"}
+        fontSize="26"
+        fontWeight="800"
+        fontFamily="Georgia, serif"
+      >
+        P.I.
+      </text>
+      {/* Listel */}
+      <path
+        d="M34 176C58 196 142 196 166 176L160 198C136 212 64 212 40 198L34 176Z"
+        fill={light ? "#FFFFFF" : "#18181B"}
+      />
+      <text
+        x="100"
+        y="198"
+        textAnchor="middle"
+        fill={light ? "#0B63A8" : "#FFFFFF"}
+        fontSize="14"
+        fontWeight="800"
+        letterSpacing="1.6"
+        fontFamily="Calibri, Arial, sans-serif"
+      >
+        ITAGUAÍ
+      </text>
+    </svg>
+  );
+}
+
+function RunningHeader({
+  doc,
+  fontStack,
+}: {
+  doc: DiagramadorDocument;
+  fontStack: string;
+}) {
+  const { metadata } = doc;
+  const editionLabel = metadata.editionType.trim()
+    ? `Edição nº ${metadata.editionNumber} - ${metadata.editionType.trim()}`
+    : `Edição nº ${metadata.editionNumber}`;
+
+  return (
+    <div style={{ fontFamily: fontStack }} className="mb-3 select-none">
+      <div className="h-[2.5px] w-full bg-black" />
+      <div className="flex items-center justify-between gap-2 py-1 text-[8.5pt] text-black">
+        <span className="truncate font-semibold">
+          {metadata.journalShortName} - {editionLabel}
+        </span>
+        <div className="flex shrink-0 items-center justify-center px-1">
+          {metadata.crestDataUrl ? (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img
+              src={metadata.crestDataUrl}
+              alt="Brasão"
+              className="h-5 w-5 object-contain"
+            />
+          ) : (
+            <DefaultCrestSvg size={18} light={false} />
+          )}
+        </div>
+        <span className="truncate text-right font-medium">
+          {metadata.yearLabel} - {metadata.dateLabel}
+        </span>
+      </div>
+      <div className="h-[1px] w-full bg-black" />
+    </div>
+  );
+}
+
+function RunningFooter({
+  doc,
+  pageNumber,
+  fontStack,
+}: {
+  doc: DiagramadorDocument;
+  pageNumber: number | string;
+  fontStack: string;
+}) {
+  return (
+    <div style={{ fontFamily: fontStack }} className="mt-auto pt-3 select-none">
+      <div className="h-[2px] w-full bg-black" />
+      <div className="flex items-center justify-between pt-1 text-[8pt] text-black">
+        <span className="w-10 font-bold">{typeof pageNumber === "number" && pageNumber % 2 === 0 ? pageNumber : ""}</span>
+        <span className="text-center">
+          Disponível para download em:{" "}
+          <span className="font-semibold">{doc.metadata.downloadUrl}</span>
+        </span>
+        <span className="w-10 text-right font-bold">
+          {typeof pageNumber === "string" || pageNumber % 2 !== 0 ? pageNumber : ""}
+        </span>
+      </div>
+    </div>
+  );
+}
+
+export function A4Preview({
+  doc,
+  zoom,
+  selectedBlockId,
+  onSelectBlock,
+}: A4PreviewProps) {
+  const { metadata, settings, expediente, blocks } = doc;
+  const fontStack = getFontStack(settings.fontFamily);
+  const editionLine = metadata.editionType.trim()
+    ? `Edição nº ${metadata.editionNumber} - ${metadata.editionType.trim()}`
+    : `Edição nº ${metadata.editionNumber}`;
+
+  const contentStartPage =
+    1 + (settings.includeCover ? 1 : 0) + (settings.includeExpediente ? 1 : 0);
+
+  const scaleStyle: CSSProperties =
+    zoom === 1
+      ? {}
+      : {
+          transform: `scale(${zoom})`,
+          transformOrigin: "top center",
+        };
+
+  return (
+    <div
+      className="flex flex-col items-center gap-6 pb-12 print:block print:gap-0 print:pb-0"
+      style={scaleStyle}
+    >
+      {/* PÁGINA 1: CAPA PADRÃO (fiel ao 1550.pdf) */}
+      {settings.includeCover && (
+        <section
+          className="gazette-sheet relative flex h-[297mm] w-[210mm] shrink-0 flex-col overflow-hidden rounded-sm shadow-[0_12px_40px_rgba(15,23,42,0.16)] print:shadow-none"
+          style={{
+            backgroundColor: settings.coverColor,
+            fontFamily: fontStack,
+            WebkitPrintColorAdjust: "exact",
+            printColorAdjust: "exact",
+          }}
+        >
+          {metadata.useCustomCoverImage && metadata.customCoverDataUrl ? (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img
+              src={metadata.customCoverDataUrl}
+              alt="Capa importada do PDF"
+              className="h-full w-full object-cover"
+            />
+          ) : (
+            <div className="flex h-full flex-col justify-between px-[12mm] py-[11mm] text-white">
+              {/* Topo oficial da capa */}
+              <div className="flex flex-col items-center text-center">
+                <div className="mb-3 h-[4mm] w-full bg-white" />
+                <p className="text-[10.5pt] font-semibold uppercase tracking-[0.14em] text-white/95">
+                  {metadata.stateHeader}
+                </p>
+                <h1 className="mt-1 text-[52pt] font-black leading-[0.98] tracking-[-0.02em] text-white">
+                  {metadata.journalTitle}
+                </h1>
+                <p className="mt-2 text-[9.5pt] font-medium text-white/95">
+                  {editionLine} | {metadata.yearLabel} | {metadata.dateLabel} |{" "}
+                  {metadata.distributionLabel}
+                </p>
+                <div className="mt-2.5 h-[1.5px] w-full bg-white/90" />
+              </div>
+
+              {/* Brasão central */}
+              <div className="flex flex-1 flex-col items-center justify-center py-6">
+                {metadata.crestDataUrl ? (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img
+                    src={metadata.crestDataUrl}
+                    alt="Brasão Oficial"
+                    className="max-h-[115mm] max-w-[115mm] object-contain drop-shadow-sm"
+                  />
+                ) : (
+                  <div className="flex flex-col items-center gap-3">
+                    <DefaultCrestSvg size={220} light />
+                    <span className="rounded-full bg-white/15 px-3 py-1 text-[8.5pt] text-white/80 print:hidden">
+                      Você pode enviar o PNG oficial do Brasão na aba &ldquo;Capa &amp; Edição&rdquo;
+                    </span>
+                  </div>
+                )}
+              </div>
+
+              {/* Rodapé da capa */}
+              <div className="text-center text-[9.5pt] text-white/95">
+                Disponível para download em:{" "}
+                <span className="font-semibold">{metadata.downloadUrl}</span>
+              </div>
+            </div>
+          )}
+        </section>
+      )}
+
+      {/* PÁGINA 2: EXPEDIENTE (opcional, fiel ao 1550.pdf) */}
+      {settings.includeExpediente && (
+        <section
+          className="gazette-sheet relative flex h-[297mm] w-[210mm] shrink-0 flex-col bg-white text-black shadow-[0_12px_40px_rgba(15,23,42,0.16)] print:shadow-none"
+          style={{
+            padding: `${settings.marginMm}mm`,
+            fontFamily: fontStack,
+          }}
+        >
+          <RunningHeader doc={doc} fontStack={fontStack} />
+
+          {/* Cabeçalho JORNAL [BRASÃO] OFICIAL */}
+          <div className="my-5 flex items-center justify-center gap-5 border-b-2 border-black pb-4">
+            <span className="text-[32pt] font-black tracking-tight text-black">
+              JORNAL
+            </span>
+            {metadata.crestDataUrl ? (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img
+                src={metadata.crestDataUrl}
+                alt="Brasão"
+                className="h-16 w-16 object-contain"
+              />
+            ) : (
+              <DefaultCrestSvg size={64} light={false} />
+            )}
+            <span className="text-[32pt] font-black tracking-tight text-black">
+              OFICIAL
+            </span>
+          </div>
+
+          <div className="grid flex-1 grid-cols-2 gap-6 text-[9.5pt] leading-relaxed">
+            <div className="space-y-5">
+              <div>
+                <h2 className="mb-1.5 border border-black px-2 py-1 text-center text-[9.5pt] font-bold uppercase">
+                  PODER EXECUTIVO MUNICIPAL
+                </h2>
+                <div className="whitespace-pre-line text-black/90">
+                  {expediente.executivo}
+                </div>
+              </div>
+              <div>
+                <h2 className="mb-1.5 border border-black px-2 py-1 text-center text-[9.5pt] font-bold uppercase">
+                  PODER LEGISLATIVO MUNICIPAL
+                </h2>
+                <div className="whitespace-pre-line text-black/90">
+                  {expediente.legislativo}
+                </div>
+              </div>
+            </div>
+
+            <div className="space-y-5">
+              <div>
+                <h2 className="mb-1.5 border border-black px-2 py-1 text-center text-[9.5pt] font-bold uppercase">
+                  EXPEDIENTE
+                </h2>
+                <div className="whitespace-pre-line text-black/90">
+                  {expediente.expediente}
+                </div>
+              </div>
+              <div>
+                <h2 className="mb-1.5 border border-black px-2 py-1 text-center text-[9.5pt] font-bold uppercase">
+                  OUVIDORIA
+                </h2>
+                <div className="whitespace-pre-line text-black/90">
+                  {expediente.ouvidoria}
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <RunningFooter
+            doc={doc}
+            pageNumber={settings.includeCover ? 2 : 1}
+            fontStack={fontStack}
+          />
+        </section>
+      )}
+
+      {/* PÁGINAS DE CONTEÚDO (Atos Oficiais em 2 ou 3 colunas) */}
+      <section
+        className="gazette-sheet gazette-flow-sheet relative flex min-h-[297mm] w-[210mm] shrink-0 flex-col bg-white text-black shadow-[0_12px_40px_rgba(15,23,42,0.16)] print:shadow-none"
+        style={{
+          padding: `${settings.marginMm}mm`,
+          fontFamily: fontStack,
+        }}
+      >
+        <RunningHeader doc={doc} fontStack={fontStack} />
+
+        <div
+          className="gazette-content flex-1"
+          style={
+            {
+              columnCount: settings.columns,
+              columnGap: `${settings.columnGapMm}mm`,
+              columnRule: settings.columnRule ? "0.75px solid #d4d4d8" : "none",
+              fontSize: `${settings.fontSizePt}pt`,
+              lineHeight: settings.lineHeight,
+              textAlign: settings.textAlign,
+              "--gazette-para-gap": `${settings.paragraphSpacingPx}px`,
+            } as CSSProperties
+          }
+        >
+          {blocks.map((block) => {
+            const isSelected = selectedBlockId === block.id;
+            const selectionRing = isSelected
+              ? "ring-2 ring-primary/60 ring-offset-2 rounded-[2px] print:ring-0"
+              : "hover:bg-blue-50/30 rounded-[2px] print:hover:bg-transparent";
+
+            if (block.type === "section-box") {
+              return (
+                <div
+                  key={block.id}
+                  onClick={() => onSelectBlock(block.id)}
+                  style={{
+                    columnSpan: block.spanAllColumns ? "all" : "none",
+                    breakInside: "avoid",
+                    breakAfter: "avoid",
+                  }}
+                  className={`mb-2.5 cursor-pointer border-[1.5px] border-black px-2 py-1.5 text-center transition ${selectionRing}`}
+                >
+                  <div className="text-[1.02em] font-bold uppercase leading-tight">
+                    {block.title || "PREFEITURA MUNICIPAL"}
+                  </div>
+                  {block.subtitle && (
+                    <div className="mt-0.5 text-[0.95em] font-bold uppercase leading-tight">
+                      {block.subtitle}
+                    </div>
+                  )}
+                </div>
+              );
+            }
+
+            if (block.type === "act-category") {
+              return (
+                <div
+                  key={block.id}
+                  onClick={() => onSelectBlock(block.id)}
+                  style={{
+                    columnSpan: block.spanAllColumns ? "all" : "none",
+                    breakInside: "avoid",
+                    breakAfter: "avoid",
+                  }}
+                  className={`mb-2 cursor-pointer border border-black px-2 py-1 text-center text-[0.98em] font-bold uppercase leading-tight transition ${selectionRing}`}
+                >
+                  {block.title || "DECRETO"}
+                </div>
+              );
+            }
+
+            return (
+              <div
+                key={block.id}
+                onClick={() => onSelectBlock(block.id)}
+                style={{
+                  columnSpan: block.spanAllColumns ? "all" : "none",
+                }}
+                className={`mb-3 cursor-pointer transition ${selectionRing}`}
+                dangerouslySetInnerHTML={{ __html: block.html }}
+              />
+            );
+          })}
+        </div>
+
+        <RunningFooter
+          doc={doc}
+          pageNumber={contentStartPage}
+          fontStack={fontStack}
+        />
+      </section>
+
+      {/* CONTRACAPA AZUL (opcional) */}
+      {settings.includeBackCover && (
+        <section
+          className="gazette-sheet relative flex h-[297mm] w-[210mm] shrink-0 flex-col items-center justify-end pb-[14mm] text-white shadow-[0_12px_40px_rgba(15,23,42,0.16)] print:shadow-none"
+          style={{
+            backgroundColor: settings.coverColor,
+            fontFamily: fontStack,
+            WebkitPrintColorAdjust: "exact",
+            printColorAdjust: "exact",
+          }}
+        >
+          <p className="text-[9.5pt] font-medium text-white/90">
+            {metadata.journalShortName} — {metadata.downloadUrl}
+          </p>
+        </section>
+      )}
+    </div>
+  );
+}

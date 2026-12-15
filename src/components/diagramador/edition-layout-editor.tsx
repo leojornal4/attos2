@@ -1,0 +1,1326 @@
+"use client";
+
+import { useEffect, useRef, useState } from "react";
+import {
+  AlignCenter,
+  AlignJustify,
+  AlignLeft,
+  AlignRight,
+  ArrowDown,
+  ArrowUp,
+  Bold,
+  Check,
+  Columns2,
+  Columns3,
+  FileDown,
+  FileText,
+  FileUp,
+  ImagePlus,
+  Italic,
+  Layers,
+  List,
+  Loader2,
+  Minus,
+  Plus,
+  RotateCcw,
+  SlidersHorizontal,
+  Sparkles,
+  Table2,
+  Trash2,
+  Underline,
+  Wand2,
+  ZoomIn,
+  ZoomOut,
+} from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { A4Preview } from "@/components/diagramador/a4-preview";
+import {
+  applySmartAutoFormat,
+  importPdfFileForLayout,
+  importWordFile,
+} from "@/lib/diagramador-importer";
+import {
+  createDefaultDocument,
+  formatPortugueseFullDate,
+  type DiagramadorAlignment,
+  type DiagramadorBlock,
+  type DiagramadorDocument,
+  type DiagramadorFontFamily,
+} from "@/types/diagramador";
+import { cn } from "@/lib/utils";
+
+const CREST_STORAGE_KEY = "attos2_diagramador_crest_v1";
+const DRAFT_STORAGE_KEY = "attos2_diagramador_draft_v1";
+
+type EditorTab = "estilo" | "blocos" | "capa";
+
+function RichBlockEditor({
+  html,
+  onChange,
+}: {
+  html: string;
+  onChange: (nextHtml: string) => void;
+}) {
+  const editorRef = useRef<HTMLDivElement | null>(null);
+  const lastExternalHtml = useRef<string>(html);
+
+  useEffect(() => {
+    if (editorRef.current && html !== lastExternalHtml.current) {
+      editorRef.current.innerHTML = html;
+      lastExternalHtml.current = html;
+    }
+  }, [html]);
+
+  function exec(command: string, value?: string) {
+    document.execCommand(command, false, value);
+    if (editorRef.current) {
+      const updated = editorRef.current.innerHTML;
+      lastExternalHtml.current = updated;
+      onChange(updated);
+    }
+  }
+
+  return (
+    <div className="overflow-hidden rounded-xl border border-zinc-200 bg-white">
+      <div className="flex flex-wrap items-center gap-1 border-b border-zinc-200/80 bg-zinc-50/80 px-2 py-1.5">
+        <button
+          type="button"
+          onClick={() => exec("bold")}
+          className="rounded-lg p-1.5 text-zinc-700 hover:bg-white hover:shadow-sm"
+          title="Negrito"
+        >
+          <Bold className="h-3.5 w-3.5" />
+        </button>
+        <button
+          type="button"
+          onClick={() => exec("italic")}
+          className="rounded-lg p-1.5 text-zinc-700 hover:bg-white hover:shadow-sm"
+          title="Itálico"
+        >
+          <Italic className="h-3.5 w-3.5" />
+        </button>
+        <button
+          type="button"
+          onClick={() => exec("underline")}
+          className="rounded-lg p-1.5 text-zinc-700 hover:bg-white hover:shadow-sm"
+          title="Sublinhado"
+        >
+          <Underline className="h-3.5 w-3.5" />
+        </button>
+        <span className="mx-1 h-4 w-px bg-zinc-200" />
+        <button
+          type="button"
+          onClick={() => exec("justifyFull")}
+          className="rounded-lg p-1.5 text-zinc-700 hover:bg-white hover:shadow-sm"
+          title="Justificar parágrafo"
+        >
+          <AlignJustify className="h-3.5 w-3.5" />
+        </button>
+        <button
+          type="button"
+          onClick={() => exec("justifyCenter")}
+          className="rounded-lg p-1.5 text-zinc-700 hover:bg-white hover:shadow-sm"
+          title="Centralizar parágrafo"
+        >
+          <AlignCenter className="h-3.5 w-3.5" />
+        </button>
+        <button
+          type="button"
+          onClick={() => exec("insertUnorderedList")}
+          className="rounded-lg p-1.5 text-zinc-700 hover:bg-white hover:shadow-sm"
+          title="Lista com marcadores"
+        >
+          <List className="h-3.5 w-3.5" />
+        </button>
+      </div>
+      <div
+        ref={editorRef}
+        contentEditable
+        suppressContentEditableWarning
+        onInput={(e) => {
+          const updated = e.currentTarget.innerHTML;
+          lastExternalHtml.current = updated;
+          onChange(updated);
+        }}
+        dangerouslySetInnerHTML={{ __html: html }}
+        className="gazette-content max-h-64 min-h-[150px] overflow-y-auto p-3 text-xs leading-relaxed text-zinc-800 outline-none focus:bg-blue-50/15"
+      />
+    </div>
+  );
+}
+
+export function EditionLayoutEditor() {
+  const [doc, setDoc] = useState<DiagramadorDocument>(() => createDefaultDocument());
+  const [activeTab, setActiveTab] = useState<EditorTab>("estilo");
+  const [selectedBlockId, setSelectedBlockId] = useState<string | null>("blk-act-1");
+  const [zoom, setZoom] = useState<number>(0.72);
+  const [importing, setImporting] = useState<"word" | "pdf" | null>(null);
+  const [importMode, setImportMode] = useState<"replace" | "append">("replace");
+  const [statusMessage, setStatusMessage] = useState<string | null>(null);
+  const [showFineTuning, setShowFineTuning] = useState(false);
+  const [showExpedienteFields, setShowExpedienteFields] = useState(false);
+
+  const wordInputRef = useRef<HTMLInputElement | null>(null);
+  const pdfInputRef = useRef<HTMLInputElement | null>(null);
+  const crestInputRef = useRef<HTMLInputElement | null>(null);
+
+  // Carrega rascunho e brasão salvo
+  useEffect(() => {
+    try {
+      const savedDraft = localStorage.getItem(DRAFT_STORAGE_KEY);
+      const savedCrest = localStorage.getItem(CREST_STORAGE_KEY);
+      if (savedDraft) {
+        const parsed = JSON.parse(savedDraft) as DiagramadorDocument;
+        if (parsed?.metadata && parsed?.settings && Array.isArray(parsed?.blocks)) {
+          if (savedCrest && !parsed.metadata.crestDataUrl) {
+            parsed.metadata.crestDataUrl = savedCrest;
+          }
+          setDoc(parsed);
+          setSelectedBlockId(parsed.blocks[0]?.id ?? null);
+          return;
+        }
+      }
+      if (savedCrest) {
+        setDoc((prev) => ({
+          ...prev,
+          metadata: { ...prev.metadata, crestDataUrl: savedCrest },
+        }));
+      }
+    } catch {
+      // ignora erro de storage
+    }
+  }, []);
+
+  // Auto-save silencioso do rascunho
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      try {
+        // Evita salvar customCoverDataUrl gigante no rascunho se exceder cota
+        const lightweight: DiagramadorDocument = {
+          ...doc,
+          metadata: {
+            ...doc.metadata,
+            customCoverDataUrl:
+              doc.metadata.customCoverDataUrl &&
+              doc.metadata.customCoverDataUrl.length < 400_000
+                ? doc.metadata.customCoverDataUrl
+                : null,
+          },
+        };
+        localStorage.setItem(DRAFT_STORAGE_KEY, JSON.stringify(lightweight));
+      } catch {
+        // cota cheia
+      }
+    }, 500);
+    return () => window.clearTimeout(timer);
+  }, [doc]);
+
+  function flashStatus(msg: string) {
+    setStatusMessage(msg);
+    window.setTimeout(() => {
+      setStatusMessage((curr) => (curr === msg ? null : curr));
+    }, 4500);
+  }
+
+  function updateSettings(patch: Partial<DiagramadorDocument["settings"]>) {
+    setDoc((prev) => ({
+      ...prev,
+      settings: { ...prev.settings, ...patch },
+    }));
+  }
+
+  function updateMetadata(patch: Partial<DiagramadorDocument["metadata"]>) {
+    setDoc((prev) => ({
+      ...prev,
+      metadata: { ...prev.metadata, ...patch },
+    }));
+  }
+
+  async function handleImportWord(files: FileList | null) {
+    if (!files || files.length === 0) return;
+    setImporting("word");
+    try {
+      const allBlocks: DiagramadorBlock[] = [];
+      for (const file of Array.from(files)) {
+        const res = await importWordFile(file);
+        allBlocks.push(...res.blocks);
+      }
+      setDoc((prev) => ({
+        ...prev,
+        blocks: importMode === "append" ? [...prev.blocks, ...allBlocks] : allBlocks,
+      }));
+      setSelectedBlockId(allBlocks[0]?.id ?? null);
+      setActiveTab("estilo");
+      flashStatus(
+        `${files.length === 1 ? files[0].name : `${files.length} arquivos Word`} importado(s) com ${allBlocks.length} bloco(s) formatados.`
+      );
+    } catch (err) {
+      flashStatus(
+        err instanceof Error
+          ? `Erro ao importar Word: ${err.message}`
+          : "Não foi possível ler o arquivo .docx."
+      );
+    } finally {
+      setImporting(null);
+      if (wordInputRef.current) wordInputRef.current.value = "";
+    }
+  }
+
+  async function handleImportPdf(files: FileList | null) {
+    if (!files || files.length === 0) return;
+    const file = files[0];
+    setImporting("pdf");
+    try {
+      const res = await importPdfFileForLayout(file);
+      setDoc((prev) => ({
+        ...prev,
+        metadata: {
+          ...prev.metadata,
+          ...res.metadataPatch,
+        },
+        blocks: importMode === "append" ? [...prev.blocks, ...res.blocks] : res.blocks,
+      }));
+      setSelectedBlockId(res.blocks[0]?.id ?? null);
+      flashStatus(
+        `PDF "${file.name}" importado (${res.blocks.length} blocos extraídos${
+          res.metadataPatch?.editionNumber
+            ? ` · Edição ${res.metadataPatch.editionNumber}`
+            : ""
+        }).`
+      );
+    } catch (err) {
+      flashStatus(
+        err instanceof Error
+          ? `Erro ao importar PDF: ${err.message}`
+          : "Não foi possível importar o PDF."
+      );
+    } finally {
+      setImporting(null);
+      if (pdfInputRef.current) pdfInputRef.current.value = "";
+    }
+  }
+
+  function handleCrestUpload(files: FileList | null) {
+    if (!files || files.length === 0) return;
+    const file = files[0];
+    const reader = new FileReader();
+    reader.onload = () => {
+      const dataUrl = typeof reader.result === "string" ? reader.result : null;
+      if (!dataUrl) return;
+      try {
+        localStorage.setItem(CREST_STORAGE_KEY, dataUrl);
+      } catch {
+        // ignora se muito grande
+      }
+      updateMetadata({ crestDataUrl: dataUrl, useCustomCoverImage: false });
+      flashStatus("Brasão oficial atualizado e salvo para próximas edições.");
+    };
+    reader.readAsDataURL(file);
+  }
+
+  function handleSmartFormat() {
+    setDoc((prev) => ({
+      ...prev,
+      settings: {
+        ...prev.settings,
+        fontFamily: "Calibri",
+        fontSizePt: prev.settings.columns === 3 ? 8.5 : 9.5,
+        lineHeight: 1.25,
+        paragraphSpacingPx: 6,
+        textAlign: "justify",
+      },
+      blocks: applySmartAutoFormat(prev.blocks),
+    }));
+    flashStatus(
+      "Ajuste Inteligente aplicado: Calibri, alinhamento justificado, caixas de secretaria e títulos em negrito."
+    );
+  }
+
+  function handleAddBlock(type: DiagramadorBlock["type"] | "table") {
+    const id = `blk-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    let newBlock: DiagramadorBlock;
+
+    if (type === "section-box") {
+      newBlock = {
+        id,
+        type: "section-box",
+        title: "PREFEITURA MUNICIPAL DE ITAGUAÍ",
+        subtitle: "SECRETARIA MUNICIPAL DE ADMINISTRAÇÃO",
+        html: "",
+      };
+    } else if (type === "act-category") {
+      newBlock = {
+        id,
+        type: "act-category",
+        title: "PORTARIAS",
+        html: "",
+      };
+    } else if (type === "table") {
+      newBlock = {
+        id,
+        type: "act-content",
+        html: `<p><strong>ANEXO I — QUADRO DEMONSTRATIVO</strong></p>
+<table>
+  <thead>
+    <tr><th>Item</th><th>Descrição</th><th>Valor / Quant.</th></tr>
+  </thead>
+  <tbody>
+    <tr><td>01</td><td>Descrição do item oficial</td><td>R$ 0,00</td></tr>
+    <tr><td>02</td><td>Descrição complementar</td><td>R$ 0,00</td></tr>
+  </tbody>
+</table>`,
+      };
+    } else {
+      newBlock = {
+        id,
+        type: "act-content",
+        html: `<p><strong>PORTARIA Nº 001/2026</strong></p>
+<p><strong>O SECRETÁRIO MUNICIPAL</strong>, no uso de suas atribuições legais,</p>
+<p><strong>RESOLVE:</strong></p>
+<p><strong>Art. 1º</strong> Publicar o presente ato oficial para os devidos fins.</p>`,
+      };
+    }
+
+    setDoc((prev) => ({ ...prev, blocks: [...prev.blocks, newBlock] }));
+    setSelectedBlockId(id);
+    setActiveTab("blocos");
+  }
+
+  function updateBlock(id: string, patch: Partial<DiagramadorBlock>) {
+    setDoc((prev) => ({
+      ...prev,
+      blocks: prev.blocks.map((b) => (b.id === id ? { ...b, ...patch } : b)),
+    }));
+  }
+
+  function moveBlock(id: string, direction: -1 | 1) {
+    setDoc((prev) => {
+      const idx = prev.blocks.findIndex((b) => b.id === id);
+      if (idx < 0) return prev;
+      const target = idx + direction;
+      if (target < 0 || target >= prev.blocks.length) return prev;
+      const next = [...prev.blocks];
+      const [item] = next.splice(idx, 1);
+      next.splice(target, 0, item);
+      return { ...prev, blocks: next };
+    });
+  }
+
+  function removeBlock(id: string) {
+    setDoc((prev) => {
+      const next = prev.blocks.filter((b) => b.id !== id);
+      if (selectedBlockId === id) {
+        setSelectedBlockId(next[0]?.id ?? null);
+      }
+      return { ...prev, blocks: next };
+    });
+  }
+
+  function handleResetTemplate() {
+    const fresh = createDefaultDocument();
+    if (doc.metadata.crestDataUrl) {
+      fresh.metadata.crestDataUrl = doc.metadata.crestDataUrl;
+    }
+    setDoc(fresh);
+    setSelectedBlockId(fresh.blocks[0]?.id ?? null);
+    flashStatus("Modelo padrão restaurado.");
+  }
+
+  function handlePrintPdf() {
+    const previousTitle = document.title;
+    const cleanNum = doc.metadata.editionNumber.replace(/[^\d]/g, "") || "edicao";
+    document.title = `Jornal_Oficial_${cleanNum}`;
+    window.print();
+    window.setTimeout(() => {
+      document.title = previousTitle;
+    }, 500);
+  }
+
+  const selectedBlock = doc.blocks.find((b) => b.id === selectedBlockId) ?? null;
+
+  return (
+    <div className="space-y-4">
+      {/* Inputs ocultos de arquivo */}
+      <input
+        ref={wordInputRef}
+        type="file"
+        accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+        multiple
+        className="hidden"
+        onChange={(e) => void handleImportWord(e.target.files)}
+      />
+      <input
+        ref={pdfInputRef}
+        type="file"
+        accept="application/pdf,.pdf"
+        className="hidden"
+        onChange={(e) => void handleImportPdf(e.target.files)}
+      />
+      <input
+        ref={crestInputRef}
+        type="file"
+        accept="image/png,image/jpeg,image/svg+xml,image/webp"
+        className="hidden"
+        onChange={(e) => handleCrestUpload(e.target.files)}
+      />
+
+      {/* Barra superior tátil (oculta na impressão) */}
+      <div className="flex flex-col gap-3 rounded-2xl border border-zinc-200/80 bg-white p-4 shadow-sm print:hidden lg:flex-row lg:items-center lg:justify-between">
+        <div>
+          <h2 className="text-base font-semibold tracking-tight text-zinc-900">
+            Diagramador de Edição
+          </h2>
+          <p className="text-xs text-zinc-500">
+            Importe Word (.docx) ou PDF, ajuste em 2 ou 3 colunas com Calibri e exporte pronto em A4.
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="flex items-center rounded-xl border border-zinc-200 bg-zinc-50 p-0.5 text-[11px]">
+            <button
+              type="button"
+              onClick={() => setImportMode("replace")}
+              className={cn(
+                "rounded-lg px-2.5 py-1 font-medium transition",
+                importMode === "replace"
+                  ? "bg-white text-zinc-900 shadow-sm"
+                  : "text-zinc-500 hover:text-zinc-800"
+              )}
+            >
+              Substituir
+            </button>
+            <button
+              type="button"
+              onClick={() => setImportMode("append")}
+              className={cn(
+                "rounded-lg px-2.5 py-1 font-medium transition",
+                importMode === "append"
+                  ? "bg-white text-zinc-900 shadow-sm"
+                  : "text-zinc-500 hover:text-zinc-800"
+              )}
+            >
+              Adicionar ao final
+            </button>
+          </div>
+
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={importing !== null}
+            onClick={() => wordInputRef.current?.click()}
+            className="tactile-press rounded-xl"
+          >
+            {importing === "word" ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            ) : (
+              <FileText className="h-3.5 w-3.5 text-blue-600" />
+            )}
+            Importar Word (.docx)
+          </Button>
+
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={importing !== null}
+            onClick={() => pdfInputRef.current?.click()}
+            className="tactile-press rounded-xl"
+          >
+            {importing === "pdf" ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            ) : (
+              <FileUp className="h-3.5 w-3.5 text-rose-600" />
+            )}
+            Importar PDF
+          </Button>
+
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={handleSmartFormat}
+            className="tactile-press rounded-xl bg-blue-50 text-blue-700 hover:bg-blue-100"
+          >
+            <Wand2 className="h-3.5 w-3.5" />
+            Ajuste Inteligente
+          </Button>
+
+          <Button
+            size="sm"
+            onClick={handlePrintPdf}
+            className="tactile-press rounded-xl"
+          >
+            <FileDown className="h-3.5 w-3.5" />
+            Exportar PDF (A4)
+          </Button>
+        </div>
+      </div>
+
+      {/* Feedback rápido */}
+      {statusMessage && (
+        <div className="animate-fade-in flex items-center gap-2 rounded-xl border border-blue-200 bg-blue-50/80 px-3.5 py-2 text-xs font-medium text-blue-800 print:hidden">
+          <Sparkles className="h-3.5 w-3.5 shrink-0" />
+          <span>{statusMessage}</span>
+        </div>
+      )}
+
+      {/* Workspace principal: Controles à esquerda + Prévia A4 à direita */}
+      <div className="grid grid-cols-1 gap-4 xl:grid-cols-[360px_minmax(0,1fr)] print:block">
+        {/* Painel de Controles (oculto na impressão) */}
+        <aside className="flex flex-col gap-3 rounded-2xl border border-zinc-200/80 bg-white p-4 shadow-sm print:hidden xl:sticky xl:top-20 xl:max-h-[calc(100vh-6.5rem)] xl:overflow-y-auto">
+          {/* Abas segmentadas estilo app */}
+          <div className="grid grid-cols-3 rounded-xl bg-zinc-100/90 p-1 text-xs font-medium">
+            {(
+              [
+                { id: "estilo", label: "Estilo" },
+                { id: "blocos", label: `Blocos (${doc.blocks.length})` },
+                { id: "capa", label: "Capa" },
+              ] as const
+            ).map((tab) => (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setActiveTab(tab.id)}
+                className={cn(
+                  "tactile-press rounded-lg py-1.5 transition-all",
+                  activeTab === tab.id
+                    ? "bg-white text-zinc-900 shadow-sm"
+                    : "text-zinc-500 hover:text-zinc-800"
+                )}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
+
+          {/* ABA 1: ESTILO & COLUNAS */}
+          {activeTab === "estilo" && (
+            <div className="animate-fade-in space-y-4 pt-1">
+              {/* Colunas: 2 ou 3 */}
+              <div className="space-y-1.5">
+                <label className="text-[11px] font-semibold uppercase tracking-wider text-zinc-500">
+                  Colunas da Página
+                </label>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => updateSettings({ columns: 2 })}
+                    className={cn(
+                      "tactile-press flex items-center justify-center gap-2 rounded-xl border px-3 py-2.5 text-xs font-semibold transition",
+                      doc.settings.columns === 2
+                        ? "border-primary bg-blue-50/70 text-primary shadow-sm"
+                        : "border-zinc-200 bg-white text-zinc-600 hover:bg-zinc-50"
+                    )}
+                  >
+                    <Columns2 className="h-4 w-4" />
+                    2 Colunas
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => updateSettings({ columns: 3 })}
+                    className={cn(
+                      "tactile-press flex items-center justify-center gap-2 rounded-xl border px-3 py-2.5 text-xs font-semibold transition",
+                      doc.settings.columns === 3
+                        ? "border-primary bg-blue-50/70 text-primary shadow-sm"
+                        : "border-zinc-200 bg-white text-zinc-600 hover:bg-zinc-50"
+                    )}
+                  >
+                    <Columns3 className="h-4 w-4" />
+                    3 Colunas
+                  </button>
+                </div>
+              </div>
+
+              {/* Fonte */}
+              <div className="space-y-1.5">
+                <label className="text-[11px] font-semibold uppercase tracking-wider text-zinc-500">
+                  Fonte Tipográfica
+                </label>
+                <div className="grid grid-cols-3 gap-1.5">
+                  {(["Calibri", "Arial", "Times New Roman"] as DiagramadorFontFamily[]).map(
+                    (font) => (
+                      <button
+                        key={font}
+                        type="button"
+                        onClick={() => updateSettings({ fontFamily: font })}
+                        className={cn(
+                          "tactile-press truncate rounded-xl border px-2 py-2 text-xs font-medium transition",
+                          doc.settings.fontFamily === font
+                            ? "border-primary bg-blue-50/70 text-primary"
+                            : "border-zinc-200 bg-white text-zinc-600 hover:bg-zinc-50"
+                        )}
+                      >
+                        {font === "Times New Roman" ? "Times" : font}
+                      </button>
+                    )
+                  )}
+                </div>
+              </div>
+
+              {/* Tamanho da fonte */}
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <label className="text-[11px] font-semibold uppercase tracking-wider text-zinc-500">
+                    Tamanho da Fonte
+                  </label>
+                  <span className="rounded-md bg-zinc-100 px-2 py-0.5 text-xs font-semibold text-zinc-800">
+                    {doc.settings.fontSizePt.toFixed(1)} pt
+                  </span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      updateSettings({
+                        fontSizePt: Math.max(7.5, Number((doc.settings.fontSizePt - 0.5).toFixed(1))),
+                      })
+                    }
+                    className="tactile-press flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-zinc-200 bg-white hover:bg-zinc-50"
+                    aria-label="Diminuir fonte"
+                  >
+                    <Minus className="h-3.5 w-3.5" />
+                  </button>
+                  <input
+                    type="range"
+                    min={7.5}
+                    max={12}
+                    step={0.5}
+                    value={doc.settings.fontSizePt}
+                    onChange={(e) => updateSettings({ fontSizePt: Number(e.target.value) })}
+                    className="w-full accent-primary"
+                  />
+                  <button
+                    type="button"
+                    onClick={() =>
+                      updateSettings({
+                        fontSizePt: Math.min(12, Number((doc.settings.fontSizePt + 0.5).toFixed(1))),
+                      })
+                    }
+                    className="tactile-press flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-zinc-200 bg-white hover:bg-zinc-50"
+                    aria-label="Aumentar fonte"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              </div>
+
+              {/* Espaçamento entre linhas */}
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <label className="text-[11px] font-semibold uppercase tracking-wider text-zinc-500">
+                    Espaçamento entre Linhas
+                  </label>
+                  <span className="rounded-md bg-zinc-100 px-2 py-0.5 text-xs font-semibold text-zinc-800">
+                    {doc.settings.lineHeight.toFixed(2)}×
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={1.05}
+                  max={1.65}
+                  step={0.05}
+                  value={doc.settings.lineHeight}
+                  onChange={(e) => updateSettings({ lineHeight: Number(e.target.value) })}
+                  className="w-full accent-primary"
+                />
+              </div>
+
+              {/* Espaço entre parágrafos */}
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <label className="text-[11px] font-semibold uppercase tracking-wider text-zinc-500">
+                    Espaço entre Parágrafos
+                  </label>
+                  <span className="rounded-md bg-zinc-100 px-2 py-0.5 text-xs font-semibold text-zinc-800">
+                    {doc.settings.paragraphSpacingPx} px
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={2}
+                  max={16}
+                  step={1}
+                  value={doc.settings.paragraphSpacingPx}
+                  onChange={(e) =>
+                    updateSettings({ paragraphSpacingPx: Number(e.target.value) })
+                  }
+                  className="w-full accent-primary"
+                />
+              </div>
+
+              {/* Alinhamento */}
+              <div className="space-y-1.5">
+                <label className="text-[11px] font-semibold uppercase tracking-wider text-zinc-500">
+                  Alinhamento do Texto
+                </label>
+                <div className="grid grid-cols-4 gap-1.5">
+                  {(
+                    [
+                      { value: "justify", label: "Justificado", icon: AlignJustify },
+                      { value: "left", label: "Esquerda", icon: AlignLeft },
+                      { value: "center", label: "Centro", icon: AlignCenter },
+                      { value: "right", label: "Direita", icon: AlignRight },
+                    ] as {
+                      value: DiagramadorAlignment;
+                      label: string;
+                      icon: typeof AlignJustify;
+                    }[]
+                  ).map((opt) => {
+                    const Icon = opt.icon;
+                    return (
+                      <button
+                        key={opt.value}
+                        type="button"
+                        onClick={() => updateSettings({ textAlign: opt.value })}
+                        title={opt.label}
+                        className={cn(
+                          "tactile-press flex flex-col items-center gap-1 rounded-xl border py-2 text-[10px] font-medium transition",
+                          doc.settings.textAlign === opt.value
+                            ? "border-primary bg-blue-50/70 text-primary"
+                            : "border-zinc-200 bg-white text-zinc-600 hover:bg-zinc-50"
+                        )}
+                      >
+                        <Icon className="h-3.5 w-3.5" />
+                        <span>{opt.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Ajustes Finos expansível */}
+              <div className="rounded-xl border border-zinc-200/80 bg-zinc-50/60 p-3">
+                <button
+                  type="button"
+                  onClick={() => setShowFineTuning((v) => !v)}
+                  className="flex w-full items-center justify-between text-xs font-semibold text-zinc-700"
+                >
+                  <span className="flex items-center gap-1.5">
+                    <SlidersHorizontal className="h-3.5 w-3.5 text-zinc-500" />
+                    Ajustes Finos (Margens e Colunas)
+                  </span>
+                  <span className="text-[11px] text-zinc-400">
+                    {showFineTuning ? "Ocultar" : "Abrir"}
+                  </span>
+                </button>
+
+                {showFineTuning && (
+                  <div className="mt-3 space-y-3 border-t border-zinc-200/80 pt-3">
+                    <div className="space-y-1">
+                      <div className="flex justify-between text-[11px] text-zinc-600">
+                        <span>Margem da página</span>
+                        <span className="font-semibold">{doc.settings.marginMm} mm</span>
+                      </div>
+                      <input
+                        type="range"
+                        min={8}
+                        max={18}
+                        step={1}
+                        value={doc.settings.marginMm}
+                        onChange={(e) => updateSettings({ marginMm: Number(e.target.value) })}
+                        className="w-full accent-primary"
+                      />
+                    </div>
+
+                    <div className="space-y-1">
+                      <div className="flex justify-between text-[11px] text-zinc-600">
+                        <span>Espaço entre colunas</span>
+                        <span className="font-semibold">{doc.settings.columnGapMm} mm</span>
+                      </div>
+                      <input
+                        type="range"
+                        min={4}
+                        max={10}
+                        step={0.5}
+                        value={doc.settings.columnGapMm}
+                        onChange={(e) =>
+                          updateSettings({ columnGapMm: Number(e.target.value) })
+                        }
+                        className="w-full accent-primary"
+                      />
+                    </div>
+
+                    <label className="flex cursor-pointer items-center justify-between text-xs text-zinc-700">
+                      <span>Linha divisória entre colunas</span>
+                      <input
+                        type="checkbox"
+                        checked={doc.settings.columnRule}
+                        onChange={(e) => updateSettings({ columnRule: e.target.checked })}
+                        className="h-4 w-4 rounded accent-primary"
+                      />
+                    </label>
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* ABA 2: BLOCOS & TEXTO */}
+          {activeTab === "blocos" && (
+            <div className="animate-fade-in space-y-3 pt-1">
+              <div className="grid grid-cols-2 gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => handleAddBlock("section-box")}
+                  className="tactile-press flex items-center justify-center gap-1.5 rounded-xl border border-zinc-200 bg-zinc-50 px-2.5 py-2 text-[11px] font-semibold text-zinc-700 hover:bg-zinc-100"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  Secretaria
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleAddBlock("act-category")}
+                  className="tactile-press flex items-center justify-center gap-1.5 rounded-xl border border-zinc-200 bg-zinc-50 px-2.5 py-2 text-[11px] font-semibold text-zinc-700 hover:bg-zinc-100"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  Tipo de Ato
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleAddBlock("act-content")}
+                  className="tactile-press flex items-center justify-center gap-1.5 rounded-xl border border-zinc-200 bg-zinc-50 px-2.5 py-2 text-[11px] font-semibold text-zinc-700 hover:bg-zinc-100"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  Novo Texto
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleAddBlock("table")}
+                  className="tactile-press flex items-center justify-center gap-1.5 rounded-xl border border-zinc-200 bg-zinc-50 px-2.5 py-2 text-[11px] font-semibold text-zinc-700 hover:bg-zinc-100"
+                >
+                  <Table2 className="h-3.5 w-3.5" />
+                  Tabela
+                </button>
+              </div>
+
+              {/* Lista de blocos */}
+              <div className="max-h-48 space-y-1 overflow-y-auto pr-1">
+                {doc.blocks.map((block, index) => {
+                  const isSelected = block.id === selectedBlockId;
+                  const label =
+                    block.type === "section-box"
+                      ? block.title || "Caixa de Secretaria"
+                      : block.type === "act-category"
+                      ? block.title || "Categoria"
+                      : block.html.replace(/<[^>]+>/g, " ").trim().slice(0, 48) || "Ato sem texto";
+
+                  return (
+                    <div
+                      key={block.id}
+                      onClick={() => setSelectedBlockId(block.id)}
+                      className={cn(
+                        "flex cursor-pointer items-center justify-between gap-2 rounded-xl border px-2.5 py-2 text-xs transition",
+                        isSelected
+                          ? "border-primary bg-blue-50/70 text-primary"
+                          : "border-zinc-200/80 bg-white text-zinc-700 hover:bg-zinc-50"
+                      )}
+                    >
+                      <div className="min-w-0 flex-1">
+                        <span className="mr-1.5 text-[10px] font-bold uppercase text-zinc-400">
+                          {index + 1}.
+                        </span>
+                        <span className="truncate font-medium">{label}</span>
+                      </div>
+                      <div className="flex shrink-0 items-center gap-0.5">
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            moveBlock(block.id, -1);
+                          }}
+                          className="rounded p-1 text-zinc-400 hover:bg-white hover:text-zinc-800"
+                          title="Mover para cima"
+                        >
+                          <ArrowUp className="h-3 w-3" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            moveBlock(block.id, 1);
+                          }}
+                          className="rounded p-1 text-zinc-400 hover:bg-white hover:text-zinc-800"
+                          title="Mover para baixo"
+                        >
+                          <ArrowDown className="h-3 w-3" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            removeBlock(block.id);
+                          }}
+                          className="rounded p-1 text-zinc-400 hover:bg-red-50 hover:text-red-600"
+                          title="Remover bloco"
+                        >
+                          <Trash2 className="h-3 w-3" />
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+
+              {/* Editor do bloco selecionado */}
+              {selectedBlock && (
+                <div className="space-y-2.5 rounded-xl border border-zinc-200 bg-zinc-50/60 p-3">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[11px] font-semibold uppercase tracking-wider text-zinc-500">
+                      Editando Bloco
+                    </span>
+                    <label className="flex cursor-pointer items-center gap-1.5 text-[11px] font-medium text-zinc-600">
+                      <input
+                        type="checkbox"
+                        checked={Boolean(selectedBlock.spanAllColumns)}
+                        onChange={(e) =>
+                          updateBlock(selectedBlock.id, {
+                            spanAllColumns: e.target.checked,
+                          })
+                        }
+                        className="h-3.5 w-3.5 rounded accent-primary"
+                      />
+                      Largura total
+                    </label>
+                  </div>
+
+                  {selectedBlock.type === "section-box" && (
+                    <div className="space-y-2">
+                      <Input
+                        value={selectedBlock.title || ""}
+                        onChange={(e) =>
+                          updateBlock(selectedBlock.id, { title: e.target.value })
+                        }
+                        placeholder="Ex.: PREFEITURA MUNICIPAL DE ITAGUAÍ"
+                        className="h-8 bg-white text-xs"
+                      />
+                      <Input
+                        value={selectedBlock.subtitle || ""}
+                        onChange={(e) =>
+                          updateBlock(selectedBlock.id, { subtitle: e.target.value })
+                        }
+                        placeholder="Subtítulo (opcional): ATOS DO PODER EXECUTIVO"
+                        className="h-8 bg-white text-xs"
+                      />
+                    </div>
+                  )}
+
+                  {selectedBlock.type === "act-category" && (
+                    <Input
+                      value={selectedBlock.title || ""}
+                      onChange={(e) =>
+                        updateBlock(selectedBlock.id, { title: e.target.value })
+                      }
+                      placeholder="Ex.: DECRETO, PORTARIAS, EDITAL"
+                      className="h-8 bg-white text-xs"
+                    />
+                  )}
+
+                  {selectedBlock.type === "act-content" && (
+                    <RichBlockEditor
+                      key={selectedBlock.id}
+                      html={selectedBlock.html}
+                      onChange={(nextHtml) =>
+                        updateBlock(selectedBlock.id, { html: nextHtml })
+                      }
+                    />
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* ABA 3: CAPA & EDIÇÃO */}
+          {activeTab === "capa" && (
+            <div className="animate-fade-in space-y-3 pt-1">
+              <div className="space-y-2 rounded-xl border border-zinc-200/80 bg-zinc-50/60 p-3">
+                <label className="flex cursor-pointer items-center justify-between text-xs font-medium text-zinc-800">
+                  <span>Incluir Capa Padrão (Pág. 1)</span>
+                  <input
+                    type="checkbox"
+                    checked={doc.settings.includeCover}
+                    onChange={(e) => updateSettings({ includeCover: e.target.checked })}
+                    className="h-4 w-4 rounded accent-primary"
+                  />
+                </label>
+                <label className="flex cursor-pointer items-center justify-between text-xs font-medium text-zinc-800">
+                  <span>Incluir Expediente (Pág. 2)</span>
+                  <input
+                    type="checkbox"
+                    checked={doc.settings.includeExpediente}
+                    onChange={(e) =>
+                      updateSettings({ includeExpediente: e.target.checked })
+                    }
+                    className="h-4 w-4 rounded accent-primary"
+                  />
+                </label>
+                <label className="flex cursor-pointer items-center justify-between text-xs font-medium text-zinc-800">
+                  <span>Incluir Contracapa Azul</span>
+                  <input
+                    type="checkbox"
+                    checked={doc.settings.includeBackCover}
+                    onChange={(e) =>
+                      updateSettings({ includeBackCover: e.target.checked })
+                    }
+                    className="h-4 w-4 rounded accent-primary"
+                  />
+                </label>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2">
+                <div className="space-y-1">
+                  <label className="text-[11px] font-medium text-zinc-500">
+                    Nº da Edição
+                  </label>
+                  <Input
+                    value={doc.metadata.editionNumber}
+                    onChange={(e) => updateMetadata({ editionNumber: e.target.value })}
+                    placeholder="1.551"
+                    className="h-8 text-xs"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label className="text-[11px] font-medium text-zinc-500">
+                    Tipo (opcional)
+                  </label>
+                  <Input
+                    value={doc.metadata.editionType}
+                    onChange={(e) => updateMetadata({ editionType: e.target.value })}
+                    placeholder="Extra"
+                    className="h-8 text-xs"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2">
+                <div className="space-y-1">
+                  <label className="text-[11px] font-medium text-zinc-500">Ano</label>
+                  <Input
+                    value={doc.metadata.yearLabel}
+                    onChange={(e) => updateMetadata({ yearLabel: e.target.value })}
+                    placeholder="Ano 16"
+                    className="h-8 text-xs"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label className="text-[11px] font-medium text-zinc-500">
+                    Cor da Capa
+                  </label>
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="color"
+                      value={doc.settings.coverColor}
+                      onChange={(e) => updateSettings({ coverColor: e.target.value })}
+                      className="h-8 w-10 cursor-pointer rounded-lg border border-zinc-200 bg-white p-0.5"
+                    />
+                    <span className="font-mono text-[11px] text-zinc-500">
+                      {doc.settings.coverColor}
+                    </span>
+                  </div>
+                </div>
+              </div>
+
+              <div className="space-y-1">
+                <div className="flex items-center justify-between">
+                  <label className="text-[11px] font-medium text-zinc-500">
+                    Data por Extenso
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      updateMetadata({ dateLabel: formatPortugueseFullDate() })
+                    }
+                    className="text-[11px] font-medium text-primary hover:underline"
+                  >
+                    Usar hoje
+                  </button>
+                </div>
+                <Input
+                  value={doc.metadata.dateLabel}
+                  onChange={(e) => updateMetadata({ dateLabel: e.target.value })}
+                  className="h-8 text-xs"
+                />
+              </div>
+
+              <div className="space-y-1">
+                <label className="text-[11px] font-medium text-zinc-500">
+                  Cabeçalho da Capa
+                </label>
+                <Input
+                  value={doc.metadata.stateHeader}
+                  onChange={(e) => updateMetadata({ stateHeader: e.target.value })}
+                  className="h-8 text-xs"
+                />
+              </div>
+
+              <div className="space-y-1">
+                <label className="text-[11px] font-medium text-zinc-500">
+                  Site / Rodapé de Download
+                </label>
+                <Input
+                  value={doc.metadata.downloadUrl}
+                  onChange={(e) => updateMetadata({ downloadUrl: e.target.value })}
+                  className="h-8 text-xs"
+                />
+              </div>
+
+              {/* Brasão Oficial */}
+              <div className="space-y-2 rounded-xl border border-zinc-200/80 bg-zinc-50/60 p-3">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-semibold text-zinc-800">
+                    Brasão Oficial
+                  </span>
+                  {doc.metadata.crestDataUrl && (
+                    <span className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-700">
+                      <Check className="h-3 w-3" /> Salvo
+                    </span>
+                  )}
+                </div>
+                <div className="flex items-center gap-2">
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => crestInputRef.current?.click()}
+                    className="h-8 flex-1 rounded-lg text-xs"
+                  >
+                    <ImagePlus className="h-3.5 w-3.5" />
+                    {doc.metadata.crestDataUrl ? "Trocar Brasão" : "Enviar Brasão (PNG)"}
+                  </Button>
+                  {doc.metadata.crestDataUrl && (
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => {
+                        localStorage.removeItem(CREST_STORAGE_KEY);
+                        updateMetadata({ crestDataUrl: null });
+                      }}
+                      className="h-8 rounded-lg px-2 text-xs text-zinc-500 hover:text-red-600"
+                    >
+                      Remover
+                    </Button>
+                  )}
+                </div>
+
+                {doc.metadata.customCoverDataUrl && (
+                  <label className="flex cursor-pointer items-center justify-between border-t border-zinc-200 pt-2 text-[11px] font-medium text-zinc-700">
+                    <span>Usar imagem da capa do PDF importado</span>
+                    <input
+                      type="checkbox"
+                      checked={doc.metadata.useCustomCoverImage}
+                      onChange={(e) =>
+                        updateMetadata({ useCustomCoverImage: e.target.checked })
+                      }
+                      className="h-3.5 w-3.5 rounded accent-primary"
+                    />
+                  </label>
+                )}
+              </div>
+
+              {/* Expediente editável */}
+              <div className="rounded-xl border border-zinc-200/80 bg-zinc-50/60 p-3">
+                <button
+                  type="button"
+                  onClick={() => setShowExpedienteFields((v) => !v)}
+                  className="flex w-full items-center justify-between text-xs font-semibold text-zinc-700"
+                >
+                  <span className="flex items-center gap-1.5">
+                    <Layers className="h-3.5 w-3.5 text-zinc-500" />
+                    Editar Expediente (Pág. 2)
+                  </span>
+                  <span className="text-[11px] text-zinc-400">
+                    {showExpedienteFields ? "Ocultar" : "Abrir"}
+                  </span>
+                </button>
+                {showExpedienteFields && (
+                  <div className="mt-3 space-y-2 border-t border-zinc-200 pt-3">
+                    {(
+                      [
+                        { key: "executivo", label: "Poder Executivo" },
+                        { key: "legislativo", label: "Poder Legislativo" },
+                        { key: "expediente", label: "Expediente" },
+                        { key: "ouvidoria", label: "Ouvidoria" },
+                      ] as const
+                    ).map((field) => (
+                      <div key={field.key} className="space-y-1">
+                        <label className="text-[11px] font-medium text-zinc-500">
+                          {field.label}
+                        </label>
+                        <textarea
+                          rows={3}
+                          value={doc.expediente[field.key]}
+                          onChange={(e) =>
+                            setDoc((prev) => ({
+                              ...prev,
+                              expediente: {
+                                ...prev.expediente,
+                                [field.key]: e.target.value,
+                              },
+                            }))
+                          }
+                          className="w-full rounded-lg border border-zinc-200 bg-white p-2 text-xs text-zinc-800 outline-none focus:border-primary"
+                        />
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* Rodapé do painel */}
+          <div className="mt-auto border-t border-zinc-100 pt-3">
+            <button
+              type="button"
+              onClick={handleResetTemplate}
+              className="flex w-full items-center justify-center gap-1.5 rounded-xl py-1.5 text-[11px] font-medium text-zinc-500 transition hover:bg-zinc-100 hover:text-zinc-800"
+            >
+              <RotateCcw className="h-3 w-3" />
+              Restaurar modelo padrão
+            </button>
+          </div>
+        </aside>
+
+        {/* Área da Prévia A4 ao vivo */}
+        <div className="relative flex min-h-[75vh] flex-col rounded-2xl border border-zinc-200/80 bg-zinc-100/80 p-4 sm:p-6 print:block print:border-0 print:bg-white print:p-0">
+          {/* Controles de Zoom flutuantes */}
+          <div className="mb-4 flex items-center justify-between gap-2 print:hidden">
+            <span className="text-xs font-medium text-zinc-500">
+              Prévia A4 em tempo real · Clique em qualquer bloco para editar
+            </span>
+            <div className="flex items-center gap-1 rounded-xl border border-zinc-200 bg-white px-2 py-1 shadow-sm">
+              <button
+                type="button"
+                onClick={() => setZoom((z) => Math.max(0.45, Number((z - 0.1).toFixed(2))))}
+                className="rounded-lg p-1 text-zinc-600 hover:bg-zinc-100"
+                title="Diminuir zoom"
+              >
+                <ZoomOut className="h-3.5 w-3.5" />
+              </button>
+              <span className="min-w-[42px] text-center text-xs font-semibold text-zinc-700">
+                {Math.round(zoom * 100)}%
+              </span>
+              <button
+                type="button"
+                onClick={() => setZoom((z) => Math.min(1.1, Number((z + 0.1).toFixed(2))))}
+                className="rounded-lg p-1 text-zinc-600 hover:bg-zinc-100"
+                title="Aumentar zoom"
+              >
+                <ZoomIn className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          </div>
+
+          <div className="overflow-x-auto print:overflow-visible">
+            <A4Preview
+              doc={doc}
+              zoom={zoom}
+              selectedBlockId={selectedBlockId}
+              onSelectBlock={(id) => {
+                setSelectedBlockId(id);
+                setActiveTab("blocos");
+              }}
+            />
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}

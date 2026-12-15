@@ -1,0 +1,348 @@
+"use client";
+
+import type { DiagramadorBlock, DiagramadorMetadata } from "@/types/diagramador";
+import { processPdfFile } from "@/lib/pdf-processor";
+
+export interface ImportResult {
+  blocks: DiagramadorBlock[];
+  metadataPatch?: Partial<DiagramadorMetadata>;
+  sourceLabel: string;
+  warnings: string[];
+}
+
+function makeId(prefix: string): string {
+  return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+}
+
+/**
+ * Normaliza ligaduras comuns de PDFs gerados no InDesign/Acrobat
+ */
+export function cleanGazetteLigatures(text: string): string {
+  return text
+    .replace(/\u019f/g, "ti")
+    .replace(/\u01a1/g, "ti")
+    .replace(/\u0275/g, "ti")
+    .replace(/\u03b8/g, "ti")
+    .replace(/\ufb01/g, "fi")
+    .replace(/\ufb02/g, "fl")
+    .replace(/\ufb00/g, "ff")
+    .replace(/\ufb03/g, "ffi")
+    .replace(/\ufb04/g, "ffl")
+    .replace(/\u00a0/g, " ");
+}
+
+function escapeHtml(value: string): string {
+  return value
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+const SECTION_HEADER_REGEX =
+  /^(PREFEITURA MUNICIPAL|C[ÂA]MARA MUNICIPAL|SECRETARIA MUNICIPAL|PROCURADORIA|CONTROLADORIA|FUNDA[ÇC][ÃA]O|INSTITUTO|AUTARQUIA|FUNDO MUNICIPAL|ATOS DO PODER|ATOS DA SECRETARIA)/i;
+
+const ACT_CATEGORY_REGEX =
+  /^(DECRETOS?|PORTARIAS?|LEIS?(?:\s+COMPLEMENTAR(?:ES)?)?|EDITA(?:L|IS)|LICITA[ÇC][ÕO]ES?|EXTRATOS?(?:\s+DE\s+CONTRATO|S?\s+DE\s+TERMO)?|AVISOS?(?:\s+DE\s+LICITA[ÇC][ÃA]O)?|RESOLU[ÇC][ÕO]ES?|ERRATAS?|CHAMAMENTO\s+P[ÚU]BLICO|TERMO\s+DE\s+RATIFICA[ÇC][ÃA]O|HOMOLOGA[ÇC][ÃA]O|ADJUDICA[ÇC][ÃA]O)$/i;
+
+const ACT_TITLE_LINE_REGEX =
+  /^((?:DECRETO|PORTARIA|LEI(?:\s+COMPLEMENTAR)?|EDITAL|RESOLU[ÇC][ÃA]O|INSTRU[ÇC][ÃA]O\s+NORMATIVA|EXTRATO\s+DE|AVISO\s+DE|TERMO\s+DE|ERRATA|CHAMAMENTO\s+P[ÚU]BLICO)\s+(?:N[º°o\.]?\s*)?[\d\.\-\/]+.*)/i;
+
+const BOLD_CLAUSE_REGEX =
+  /^(Art\.\s*\d+[º°o]?\.?|Par[áa]grafo\s+[úu]nico\.?|§\s*\d+[º°o]?\.?|RESOLVE:|DECRETA:|CONSIDERANDO\b|DISP[ÕO]E\s+SOBRE)/i;
+
+/**
+ * Formata automaticamente um HTML de ato oficial (negrito em títulos, Art., RESOLVE:, DECRETA:)
+ */
+export function smartFormatActHtml(rawHtml: string): string {
+  if (typeof window === "undefined") return rawHtml;
+  const parser = new DOMParser();
+  const doc = parser.parseFromString(`<div>${rawHtml}</div>`, "text/html");
+  const root = doc.body.firstElementChild;
+  if (!root) return rawHtml;
+
+  const elements = Array.from(root.children);
+  for (const el of elements) {
+    const tag = el.tagName.toLowerCase();
+    if (tag === "table") continue;
+
+    const text = cleanGazetteLigatures((el.textContent || "").trim());
+    if (!text) {
+      el.remove();
+      continue;
+    }
+
+    if (tag === "h1" || tag === "h2" || tag === "h3") {
+      const p = doc.createElement("p");
+      p.innerHTML = `<strong>${escapeHtml(text)}</strong>`;
+      el.replaceWith(p);
+      continue;
+    }
+
+    if (tag === "p") {
+      if (ACT_TITLE_LINE_REGEX.test(text)) {
+        el.innerHTML = `<strong>${escapeHtml(text)}</strong>`;
+        continue;
+      }
+
+      if (/^(RESOLVE:|DECRETA:|PROMULGA:|SANCIONA:)$/i.test(text)) {
+        el.innerHTML = `<strong>${escapeHtml(text.toUpperCase())}</strong>`;
+        continue;
+      }
+
+      if (/^(\(a\)|Registre-se|Publique-se|Itagua[íi],\s*\d)/i.test(text)) {
+        el.setAttribute("style", "text-align:center;");
+        if (/^\(a\)/i.test(text)) {
+          el.innerHTML = `<strong>${escapeHtml(text)}</strong>`;
+        }
+        continue;
+      }
+
+      const clauseMatch = text.match(BOLD_CLAUSE_REGEX);
+      if (clauseMatch && !el.querySelector("strong, b")) {
+        const prefix = clauseMatch[1];
+        const rest = text.slice(prefix.length);
+        el.innerHTML = `<strong>${escapeHtml(prefix)}</strong>${escapeHtml(rest)}`;
+      }
+    }
+  }
+
+  return root.innerHTML;
+}
+
+/**
+ * Converte HTML bruto (de Word ou texto) em blocos estruturados do Jornal Oficial
+ * detectando automaticamente caixas de secretaria, categorias de ato e tabelas.
+ */
+export function splitHtmlIntoGazetteBlocks(rawHtml: string): DiagramadorBlock[] {
+  if (typeof window === "undefined") {
+    return [{ id: makeId("act"), type: "act-content", html: rawHtml }];
+  }
+
+  const parser = new DOMParser();
+  const doc = parser.parseFromString(`<div>${rawHtml}</div>`, "text/html");
+  const root = doc.body.firstElementChild;
+  if (!root) {
+    return [{ id: makeId("act"), type: "act-content", html: rawHtml }];
+  }
+
+  const blocks: DiagramadorBlock[] = [];
+  let buffer: string[] = [];
+
+  const flushBuffer = () => {
+    if (buffer.length === 0) return;
+    const html = smartFormatActHtml(buffer.join("\n"));
+    if (html.trim()) {
+      blocks.push({
+        id: makeId("act"),
+        type: "act-content",
+        html,
+      });
+    }
+    buffer = [];
+  };
+
+  const children = Array.from(root.children);
+  for (let i = 0; i < children.length; i++) {
+    const el = children[i];
+    const tag = el.tagName.toLowerCase();
+    const text = cleanGazetteLigatures((el.textContent || "").trim()).replace(/\s+/g, " ");
+
+    if (!text && tag !== "table") continue;
+
+    if (tag === "table") {
+      buffer.push(el.outerHTML);
+      continue;
+    }
+
+    // Detecta cabeçalho de órgão/secretaria (curto, maiúsculo ou padrão de secretaria)
+    const isShortLine = text.length <= 95;
+    const isUpper = text === text.toUpperCase() && /[A-ZÀ-Ú]{4,}/.test(text);
+
+    if (isShortLine && SECTION_HEADER_REGEX.test(text) && (isUpper || tag.startsWith("h"))) {
+      flushBuffer();
+      // Verifica se a próxima linha é um subtítulo tipo "ATOS DO PODER EXECUTIVO"
+      let subtitle: string | undefined;
+      const next = children[i + 1];
+      if (next && next.tagName.toLowerCase() !== "table") {
+        const nextText = cleanGazetteLigatures((next.textContent || "").trim()).replace(/\s+/g, " ");
+        if (
+          nextText.length <= 75 &&
+          /^ATOS\s+(DO|DA|DOS|DAS)\b/i.test(nextText)
+        ) {
+          subtitle = nextText.toUpperCase();
+          i++;
+        }
+      }
+      blocks.push({
+        id: makeId("sec"),
+        type: "section-box",
+        title: text.toUpperCase(),
+        subtitle,
+        html: "",
+      });
+      continue;
+    }
+
+    if (isShortLine && ACT_CATEGORY_REGEX.test(text)) {
+      flushBuffer();
+      blocks.push({
+        id: makeId("cat"),
+        type: "act-category",
+        title: text.toUpperCase(),
+        html: "",
+      });
+      continue;
+    }
+
+    // Limpa atributos inline excessivos do Word mas preserva estrutura semântica
+    if (tag === "p" || tag === "h1" || tag === "h2" || tag === "h3" || tag === "ul" || tag === "ol") {
+      buffer.push(el.outerHTML);
+    } else {
+      buffer.push(`<p>${escapeHtml(text)}</p>`);
+    }
+  }
+
+  flushBuffer();
+
+  if (blocks.length === 0) {
+    blocks.push({
+      id: makeId("act"),
+      type: "act-content",
+      html: `<p>${escapeHtml(cleanGazetteLigatures(root.textContent || ""))}</p>`,
+    });
+  }
+
+  return blocks;
+}
+
+/**
+ * Importa arquivo Word (.docx) usando mammoth direto no navegador
+ */
+export async function importWordFile(file: File): Promise<ImportResult> {
+  const mammoth = await import("mammoth");
+  const arrayBuffer = await file.arrayBuffer();
+  const result = await mammoth.convertToHtml({ arrayBuffer });
+
+  const blocks = splitHtmlIntoGazetteBlocks(result.value);
+  const warnings = result.messages
+    .filter((m) => m.type === "warning")
+    .map((m) => m.message)
+    .slice(0, 5);
+
+  return {
+    blocks,
+    sourceLabel: file.name,
+    warnings,
+  };
+}
+
+/**
+ * Remove cabeçalhos/rodapés repetidos de páginas de PDFs oficiais já diagramados
+ */
+function stripRepeatedRunningChrome(pageText: string): string {
+  return pageText
+    .replace(
+      /Jornal\s+Oficial\s+de\s+Itagua[íi]\s*[-–]\s*Edi[çc][ãa]o\s+n[º°o\.]?\s*[\d\.\s]+(?:\s*[-–]\s*Extra)?\s*Ano\s+\d+\s*[-–][^\n]{0,80}/gi,
+      ""
+    )
+    .replace(
+      /Dispon[íi]vel\s+para\s+download\s+em:\s*https?:\/\/\S+\s*\d*/gi,
+      ""
+    )
+    .trim();
+}
+
+/**
+ * Importa um PDF existente (extrai capa, metadados da edição e texto das páginas internas)
+ */
+export async function importPdfFileForLayout(file: File): Promise<ImportResult> {
+  const processed = await processPdfFile(file, {
+    skipCoverRender: false,
+  });
+
+  const metadataPatch: Partial<DiagramadorMetadata> = {};
+  if (processed.metadata.editionNumber) {
+    metadataPatch.editionNumber = processed.metadata.editionNumber;
+  }
+  if (processed.metadata.title && /extra/i.test(processed.metadata.title)) {
+    metadataPatch.editionType = "Extra";
+  }
+  if (processed.coverDataUrl) {
+    metadataPatch.customCoverDataUrl = processed.coverDataUrl;
+  }
+
+  // Pula página 1 (capa) e, se houver mais de 2 páginas e a página 2 for Expediente, pula a página 2
+  const contentPages = processed.pagesText.filter((p) => {
+    if (p.page === 1) return false;
+    if (
+      p.page === 2 &&
+      /EXPEDIENTE/i.test(p.text) &&
+      /PODER\s+EXECUTIVO/i.test(p.text)
+    ) {
+      return false;
+    }
+    return p.text.trim().length > 20;
+  });
+
+  const combinedParagraphs: string[] = [];
+  for (const page of contentPages) {
+    const cleaned = cleanGazetteLigatures(stripRepeatedRunningChrome(page.text));
+    if (!cleaned) continue;
+
+    // Quebra em parágrafos inteligentes antes de títulos de atos, artigos e seções
+    const chunked = cleaned
+      .replace(
+        /\s+(PREFEITURA MUNICIPAL|SECRETARIA MUNICIPAL|CÂMARA MUNICIPAL|ATOS DO PODER|DECRETO\s+N[º°o]|PORTARIA\s+N[º°o]|LEI\s+N[º°o]|EDITAL\s+N[º°o]|Art\.\s*\d+[º°o]|RESOLVE:|DECRETA:)/g,
+        "\n$1"
+      )
+      .split(/\n+/)
+      .map((line) => line.trim())
+      .filter((line) => line.length > 1);
+
+    for (const line of chunked) {
+      combinedParagraphs.push(`<p>${escapeHtml(line)}</p>`);
+    }
+  }
+
+  const blocks =
+    combinedParagraphs.length > 0
+      ? splitHtmlIntoGazetteBlocks(combinedParagraphs.join("\n"))
+      : [
+          {
+            id: makeId("act"),
+            type: "act-content" as const,
+            html: "<p>Nenhum texto selecionável foi encontrado nas páginas internas do PDF. Você pode importar um arquivo Word (.docx) ou digitar o conteúdo diretamente aqui.</p>",
+          },
+        ];
+
+  return {
+    blocks,
+    metadataPatch,
+    sourceLabel: file.name,
+    warnings:
+      processed.pageCount > 60
+        ? [`Foram importadas as primeiras 60 de ${processed.pageCount} páginas.`]
+        : [],
+  };
+}
+
+/**
+ * Aplica "Ajuste Inteligente" em todos os blocos existentes do documento
+ */
+export function applySmartAutoFormat(blocks: DiagramadorBlock[]): DiagramadorBlock[] {
+  const result: DiagramadorBlock[] = [];
+  for (const block of blocks) {
+    if (block.type === "act-content") {
+      const split = splitHtmlIntoGazetteBlocks(block.html);
+      result.push(...split);
+    } else {
+      result.push({
+        ...block,
+        title: block.title?.trim().toUpperCase(),
+        subtitle: block.subtitle?.trim().toUpperCase(),
+      });
+    }
+  }
+  return result;
+}

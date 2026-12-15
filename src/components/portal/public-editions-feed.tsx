@@ -4,24 +4,16 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import {
   ArrowUpRight,
-  Bell,
   Calendar,
   Check,
   ChevronDown,
   Copy,
   Download,
-  FileCheck2,
-  FilePenLine,
-  FileText,
-  Gavel,
-  Landmark,
   LayoutGrid,
   List,
   MessageCircle,
-  ScrollText,
   Search,
   SlidersHorizontal,
-  Sparkles,
   X,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
@@ -39,19 +31,6 @@ import { cn, getDirectDownloadUrl } from "@/lib/utils";
 type ViewMode = "grid" | "list";
 const VIEW_STORAGE_KEY = "attos2_portal_view_mode";
 
-const CATEGORY_ICONS: Record<ActCategory, React.ComponentType<{ className?: string }>> = {
-  Decreto: Landmark,
-  Portaria: FileCheck2,
-  Lei: ScrollText,
-  Edital: FileText,
-  Licitação: Gavel,
-  Contrato: FilePenLine,
-  Extrato: FileText,
-  Aviso: Bell,
-  Resolução: FileCheck2,
-  Errata: Sparkles,
-};
-
 const MONTH_NAMES_PT = [
   "JANEIRO",
   "FEVEREIRO",
@@ -65,6 +44,14 @@ const MONTH_NAMES_PT = [
   "OUTUBRO",
   "NOVEMBRO",
   "DEZEMBRO",
+];
+
+const PRIMARY_CATEGORIES: ActCategory[] = [
+  "Decreto",
+  "Portaria",
+  "Lei",
+  "Edital",
+  "Licitação",
 ];
 
 function parseCalendarDate(dateString: string): {
@@ -272,37 +259,45 @@ export function PublicEditionsFeed({
     return qs ? `/edicao/${id}?${qs}` : `/edicao/${id}`;
   }
 
+  const hasActiveAdvancedFilter =
+    yearFilter !== "all" ||
+    monthFilter !== "all" ||
+    organizationFilter !== "all";
+
   return (
-    <div className="space-y-8">
-      {/* Hero editorial centralizado + barra de busca elevada */}
-      <section className="mx-auto max-w-4xl space-y-5 pt-2 text-center">
-        <div className="space-y-2">
+    <div className="space-y-9">
+      {/* Hero ultra-limpo estilo Concept UI (Apple / Linear) */}
+      <section className="mx-auto max-w-2xl space-y-5 pt-4 text-center">
+        <div className="space-y-1.5">
           <h1 className="text-3xl font-semibold tracking-tight text-zinc-950 sm:text-4xl">
             Jornal Oficial
           </h1>
           <p className="text-sm text-zinc-500">
-            Decretos, portarias, leis e editais. Acesso público, transparente e
-            gratuito.
+            {results.length}{" "}
+            {results.length === 1
+              ? "edição disponível"
+              : "edições disponíveis"}{" "}
+            · Acesso público e gratuito
           </p>
         </div>
 
-        {/* Barra de busca estilo command bar */}
-        <div className="space-y-2.5">
-          <div className="group relative flex items-center rounded-2xl border border-zinc-200/90 bg-white px-4 shadow-[0_6px_24px_-8px_rgba(15,23,42,0.08)] transition-all focus-within:border-primary/50 focus-within:ring-4 focus-within:ring-primary/10">
-            <Search className="h-5 w-5 shrink-0 text-primary" />
+        {/* Barra de busca única e tátil com botão de Filtros embutido */}
+        <div className="space-y-3">
+          <div className="group relative flex items-center rounded-2xl border border-zinc-200/90 bg-white pl-4 pr-2 shadow-[0_2px_6px_rgba(15,23,42,0.03),0_12px_32px_-12px_rgba(15,23,42,0.1)] transition-all duration-200 focus-within:border-primary/50 focus-within:ring-4 focus-within:ring-primary/10">
+            <Search className="h-4.5 w-4.5 shrink-0 text-zinc-400 transition-colors group-focus-within:text-primary" />
             <input
               ref={searchInputRef}
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="Buscar por palavra-chave, nº da edição ou documento... (pressione /)"
-              className="h-14 w-full bg-transparent px-3.5 text-sm text-zinc-900 placeholder:text-zinc-400 focus:outline-none sm:text-[15px]"
+              placeholder="Buscar edição, decreto, nome ou assunto..."
+              className="h-13 w-full bg-transparent px-3 text-sm text-zinc-900 placeholder:text-zinc-400 focus:outline-none sm:h-14 sm:text-[15px]"
               aria-label="Pesquisar jornais oficiais"
             />
             {query && (
               <button
                 type="button"
                 onClick={() => setQuery("")}
-                className="mr-1 rounded-lg p-1.5 text-zinc-400 hover:bg-zinc-100 hover:text-zinc-700"
+                className="tactile-press mr-1 rounded-xl p-2 text-zinc-400 hover:bg-zinc-100 hover:text-zinc-700"
                 aria-label="Limpar busca"
               >
                 <X className="h-4 w-4" />
@@ -312,144 +307,124 @@ export function PublicEditionsFeed({
               type="button"
               onClick={() => setShowFiltersPanel((prev) => !prev)}
               className={cn(
-                "rounded-xl p-2 transition-colors",
-                showFiltersPanel
+                "tactile-press relative inline-flex h-9 shrink-0 items-center gap-1.5 rounded-xl px-3 text-xs font-medium",
+                showFiltersPanel || hasActiveAdvancedFilter
                   ? "bg-blue-50 text-primary"
-                  : "text-zinc-400 hover:bg-zinc-100 hover:text-zinc-700"
+                  : "text-zinc-500 hover:bg-zinc-100 hover:text-zinc-900"
               )}
-              title="Filtros avançados"
-              aria-label="Alternar filtros avançados"
+              title="Filtrar por ano, mês ou órgão"
+              aria-label="Alternar filtros"
             >
-              <SlidersHorizontal className="h-4 w-4" />
+              <SlidersHorizontal className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">Filtros</span>
+              {hasActiveAdvancedFilter && (
+                <span className="h-1.5 w-1.5 rounded-full bg-primary" />
+              )}
             </button>
           </div>
 
-          {/* Filtros rápidos de Ano e Mês + dicas + contador */}
-          <div className="flex flex-wrap items-center justify-between gap-2 px-1 text-xs text-zinc-500">
-            <div className="flex flex-wrap items-center gap-2">
-              <select
-                value={yearFilter}
-                onChange={(e) => setYearFilter(e.target.value)}
-                aria-label="Filtrar por ano"
-                className="h-8 rounded-full border border-zinc-200/90 bg-white px-3 text-xs font-medium text-zinc-700 transition-colors hover:border-zinc-300 focus:border-primary focus:outline-none"
-              >
-                <option value="all">Todos os anos</option>
-                {availableYears.map((y) => (
-                  <option key={y} value={String(y)}>
-                    {y}
-                  </option>
-                ))}
-              </select>
+          {/* Gaveta limpa e expansível de Ano / Mês / Órgão / Mais categorias */}
+          {showFiltersPanel && (
+            <div className="animate-fade-in flex flex-wrap items-center justify-between gap-2.5 rounded-2xl border border-zinc-200/80 bg-white/95 p-3 text-left shadow-xs">
+              <div className="flex flex-wrap items-center gap-2">
+                <select
+                  value={yearFilter}
+                  onChange={(e) => setYearFilter(e.target.value)}
+                  aria-label="Filtrar por ano"
+                  className="h-9 rounded-xl border border-zinc-200 bg-zinc-50/70 px-3 text-xs font-medium text-zinc-800 focus:border-primary focus:bg-white focus:outline-none"
+                >
+                  <option value="all">Todos os anos</option>
+                  {availableYears.map((y) => (
+                    <option key={y} value={String(y)}>
+                      {y}
+                    </option>
+                  ))}
+                </select>
 
-              <select
-                value={monthFilter}
-                onChange={(e) => setMonthFilter(e.target.value)}
-                aria-label="Filtrar por mês"
-                className="h-8 rounded-full border border-zinc-200/90 bg-white px-3 text-xs font-medium text-zinc-700 transition-colors hover:border-zinc-300 focus:border-primary focus:outline-none"
-              >
-                <option value="all">Todos os meses</option>
-                {MONTH_NAMES_PT.map((label, idx) => (
-                  <option key={label} value={String(idx)}>
-                    {label.charAt(0) + label.slice(1).toLowerCase()}
-                  </option>
-                ))}
-              </select>
+                <select
+                  value={monthFilter}
+                  onChange={(e) => setMonthFilter(e.target.value)}
+                  aria-label="Filtrar por mês"
+                  className="h-9 rounded-xl border border-zinc-200 bg-zinc-50/70 px-3 text-xs font-medium text-zinc-800 focus:border-primary focus:bg-white focus:outline-none"
+                >
+                  <option value="all">Todos os meses</option>
+                  {MONTH_NAMES_PT.map((label, idx) => (
+                    <option key={label} value={String(idx)}>
+                      {label.charAt(0) + label.slice(1).toLowerCase()}
+                    </option>
+                  ))}
+                </select>
 
-              {(yearFilter !== "all" ||
-                monthFilter !== "all" ||
+                <select
+                  value={categoryFilter}
+                  onChange={(e) =>
+                    setCategoryFilter(e.target.value as "Todos" | ActCategory)
+                  }
+                  aria-label="Filtrar por tipo de ato"
+                  className="h-9 rounded-xl border border-zinc-200 bg-zinc-50/70 px-3 text-xs font-medium text-zinc-800 focus:border-primary focus:bg-white focus:outline-none"
+                >
+                  <option value="Todos">Todos os atos</option>
+                  {ACT_CATEGORIES.map((cat) => (
+                    <option key={cat} value={cat}>
+                      {cat}
+                    </option>
+                  ))}
+                </select>
+
+                {organizations.length > 1 && (
+                  <select
+                    value={organizationFilter}
+                    onChange={(e) => setOrganizationFilter(e.target.value)}
+                    aria-label="Filtrar por órgão"
+                    className="h-9 rounded-xl border border-zinc-200 bg-zinc-50/70 px-3 text-xs font-medium text-zinc-800 focus:border-primary focus:bg-white focus:outline-none"
+                  >
+                    <option value="all">Todos os órgãos</option>
+                    {organizations.map((org) => (
+                      <option key={org} value={org}>
+                        {org}
+                      </option>
+                    ))}
+                  </select>
+                )}
+              </div>
+
+              {(hasActiveAdvancedFilter ||
                 categoryFilter !== "Todos" ||
-                organizationFilter !== "all" ||
                 query) && (
                 <button
                   type="button"
                   onClick={() => {
                     setYearFilter("all");
                     setMonthFilter("all");
-                    setCategoryFilter("Todos");
                     setOrganizationFilter("all");
+                    setCategoryFilter("Todos");
                     setQuery("");
                   }}
-                  className="text-xs font-medium text-primary hover:underline"
+                  className="tactile-press rounded-lg px-2.5 py-1.5 text-xs font-medium text-primary hover:bg-blue-50"
                 >
                   Limpar
-                </button>
-              )}
-            </div>
-
-            <div className="flex items-center gap-3">
-              <div className="hidden items-center gap-1.5 sm:flex">
-                <span>Use</span>
-                <code className="rounded-md bg-blue-50 px-1.5 py-0.5 font-mono text-[11px] font-medium text-primary">
-                  &quot;frase exata&quot;
-                </code>
-                <span>ou</span>
-                <code className="rounded-md bg-rose-50 px-1.5 py-0.5 font-mono text-[11px] font-medium text-rose-600">
-                  -palavra
-                </code>
-              </div>
-              <span className="font-medium text-zinc-500">
-                {results.length}{" "}
-                {results.length === 1
-                  ? "edição disponível"
-                  : "edições disponíveis"}
-              </span>
-            </div>
-          </div>
-
-          {/* Filtro por órgão (expansível) */}
-          {showFiltersPanel && (
-            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-zinc-200/80 bg-zinc-50/70 px-4 py-3 text-left">
-              <div className="flex items-center gap-2.5">
-                <span className="text-xs font-medium text-zinc-600">Órgão:</span>
-                <select
-                  value={organizationFilter}
-                  onChange={(e) => setOrganizationFilter(e.target.value)}
-                  className="h-8 rounded-lg border border-zinc-200 bg-white px-2.5 text-xs text-zinc-800 focus:border-primary focus:outline-none"
-                >
-                  <option value="all">Todos os órgãos</option>
-                  {organizations.map((org) => (
-                    <option key={org} value={org}>
-                      {org}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              {(organizationFilter !== "all" ||
-                categoryFilter !== "Todos" ||
-                query) && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setOrganizationFilter("all");
-                    setCategoryFilter("Todos");
-                    setQuery("");
-                  }}
-                  className="text-xs font-medium text-primary hover:underline"
-                >
-                  Limpar filtros
                 </button>
               )}
             </div>
           )}
         </div>
 
-        {/* Pills de categorias de atos */}
-        <div className="flex items-center gap-1.5 overflow-x-auto pb-1 pt-1 sm:flex-wrap sm:justify-center">
+        {/* Uma única linha minimalista com as categorias principais (sem quebra feia) */}
+        <div className="flex items-center justify-center gap-1.5 overflow-x-auto pb-0.5">
           <button
             type="button"
             onClick={() => setCategoryFilter("Todos")}
             className={cn(
-              "tactile-press inline-flex shrink-0 items-center rounded-full px-3.5 py-1.5 text-xs font-medium",
+              "tactile-press shrink-0 rounded-full px-3.5 py-1.5 text-xs font-medium",
               categoryFilter === "Todos"
-                ? "bg-primary text-white shadow-[0_2px_10px_-2px_rgba(29,78,216,0.45)]"
-                : "border border-zinc-200/90 bg-white text-zinc-600 shadow-[0_1px_2px_rgba(15,23,42,0.03)] hover:border-zinc-300 hover:text-zinc-950"
+                ? "bg-zinc-900 text-white shadow-xs"
+                : "text-zinc-500 hover:bg-zinc-100 hover:text-zinc-900"
             )}
           >
             Todos
           </button>
 
-          {ACT_CATEGORIES.map((category) => {
-            const Icon = CATEGORY_ICONS[category];
+          {PRIMARY_CATEGORIES.map((category) => {
             const active = categoryFilter === category;
             return (
               <button
@@ -459,18 +434,12 @@ export function PublicEditionsFeed({
                   setCategoryFilter(active ? "Todos" : category)
                 }
                 className={cn(
-                  "tactile-press inline-flex shrink-0 items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium",
+                  "tactile-press shrink-0 rounded-full px-3.5 py-1.5 text-xs font-medium",
                   active
                     ? "bg-primary text-white shadow-[0_2px_10px_-2px_rgba(29,78,216,0.45)]"
-                    : "border border-zinc-200/90 bg-white text-zinc-600 shadow-[0_1px_2px_rgba(15,23,42,0.03)] hover:border-zinc-300 hover:text-zinc-950"
+                    : "text-zinc-500 hover:bg-zinc-100 hover:text-zinc-900"
                 )}
               >
-                <Icon
-                  className={cn(
-                    "h-3.5 w-3.5",
-                    active ? "text-white" : "text-zinc-400"
-                  )}
-                />
                 {category}
               </button>
             );

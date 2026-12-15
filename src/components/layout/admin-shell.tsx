@@ -5,6 +5,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
   Building2,
+  Columns2,
   ExternalLink,
   FileText,
   LayoutDashboard,
@@ -33,6 +34,7 @@ const ADMIN_NAV_GROUPS = [
     label: "Publicação",
     items: [
       { href: "/admin/jornais", label: "Jornais Oficiais", icon: FileText },
+      { href: "/admin/diagramador", label: "Diagramador de Edição", icon: Columns2 },
       { href: "/admin/upload", label: "Enviar / Importar", icon: Upload },
     ],
   },
@@ -48,6 +50,7 @@ const ADMIN_NAV_GROUPS = [
 const PAGE_TITLES: Record<string, string> = {
   "/admin/dashboard": "Dashboard",
   "/admin/jornais": "Jornais Oficiais",
+  "/admin/diagramador": "Diagramador de Edição",
   "/admin/upload": "Enviar e Importar",
   "/admin/pesquisas": "Inteligência de Pesquisas",
   "/admin/usuarios": "Usuários e Permissões",
@@ -162,7 +165,7 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
   return (
     <div className="flex min-h-screen bg-zinc-50/40">
       {/* Sidebar Desktop */}
-      <aside className="hidden w-60 shrink-0 border-r border-border/80 bg-white lg:block">
+      <aside className="hidden w-60 shrink-0 border-r border-border/80 bg-white lg:block print:hidden">
         <div className="sticky top-0 h-screen">{sidebarContent}</div>
       </aside>
 
@@ -181,7 +184,7 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
 
       {/* Área Principal */}
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="sticky top-0 z-20 flex h-14 items-center justify-between border-b border-border/80 bg-white/90 px-4 backdrop-blur-md sm:px-6">
+        <header className="sticky top-0 z-20 flex h-14 items-center justify-between border-b border-border/80 bg-white/90 px-4 backdrop-blur-md sm:px-6 print:hidden">
           <div className="flex items-center gap-3">
             <button
               type="button"
@@ -206,8 +209,8 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
           </div>
         </header>
 
-        <main className="mx-auto w-full max-w-6xl flex-1 px-4 pb-24 pt-6 sm:px-6 lg:pb-8">
-          <div className="animate-page-enter">{children}</div>
+        <main className="mx-auto w-full max-w-6xl flex-1 px-4 pb-24 pt-6 sm:px-6 lg:pb-8 print:max-w-none print:p-0">
+          <div className="animate-page-enter print:animate-none">{children}</div>
         </main>
 
         {/* Barra inferior estilo app de celular (touch-friendly em mobile/tablet) */}
@@ -218,6 +221,7 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
           {[
             { href: "/admin/dashboard", label: "Início", icon: LayoutDashboard },
             { href: "/admin/jornais", label: "Jornais", icon: FileText },
+            { href: "/admin/diagramador", label: "Diagramar", icon: Columns2 },
             { href: "/admin/upload", label: "Enviar", icon: Upload },
             { href: "/admin/pesquisas", label: "BI", icon: Search },
           ].map((tab) => {

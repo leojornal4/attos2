@@ -101,3 +101,88 @@
     animation: none !important;
   }
 }
+
+/* Estilos do Diagramador de Edição (A4 & Impressão/PDF) */
+.gazette-content p {
+  margin-top: 0;
+  margin-bottom: var(--gazette-para-gap, 6px);
+  orphans: 2;
+  widows: 2;
+}
+
+.gazette-content strong,
+.gazette-content b {
+  font-weight: 700;
+}
+
+.gazette-content ul,
+.gazette-content ol {
+  margin: 0 0 var(--gazette-para-gap, 6px) 1.2em;
+  padding: 0;
+}
+
+.gazette-content ul {
+  list-style-type: disc;
+}
+
+.gazette-content ol {
+  list-style-type: decimal;
+}
+
+.gazette-content table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 6px 0 8px;
+  font-size: 0.88em;
+  break-inside: avoid;
+}
+
+.gazette-content th,
+.gazette-content td {
+  border: 1px solid #18181b;
+  padding: 3px 5px;
+  text-align: left;
+  vertical-align: top;
+}
+
+.gazette-content th {
+  background-color: #e4e4e7;
+  font-weight: 700;
+}
+
+@media print {
+  @page {
+    size: A4 portrait;
+    margin: 0;
+  }
+
+  html,
+  body {
+    background: #ffffff !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  .gazette-sheet {
+    width: 210mm !important;
+    min-height: 297mm !important;
+    margin: 0 !important;
+    box-shadow: none !important;
+    border: none !important;
+    border-radius: 0 !important;
+    page-break-after: always;
+    break-after: page;
+  }
+
+  .gazette-sheet:last-child {
+    page-break-after: auto;
+    break-after: auto;
+  }
+
+  .gazette-flow-sheet {
+    min-height: 297mm !important;
+    height: auto !important;
+  }
+}
