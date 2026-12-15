@@ -1305,7 +1305,7 @@ export function EditionLayoutEditor() {
   const selectedBlock = doc.blocks.find((b) => b.id === selectedBlockId) ?? null;
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-4 print:space-y-0">
       {/* Inputs ocultos de arquivo */}
       <input
         ref={wordInputRef}

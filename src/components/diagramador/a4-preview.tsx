@@ -771,7 +771,7 @@ export function A4Preview({
       />
 
       <div
-        className="flex flex-col items-center gap-6 pb-12 print:block print:gap-0 print:pb-0"
+        className="gazette-print-stage flex flex-col items-center gap-6 pb-12 print:block print:gap-0 print:pb-0"
         style={scaleStyle}
       >
       {/* PÁGINA 1: CAPA PADRÃO (fiel ao 1550.pdf) */}
