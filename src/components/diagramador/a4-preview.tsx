@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, type CSSProperties } from "react";
+import { useEffect, useRef, useState, type CSSProperties } from "react";
 import type {
   DiagramadorBlock,
   DiagramadorDocument,
@@ -14,6 +14,7 @@ interface A4PreviewProps {
   onSelectBlock: (id: string) => void;
   onUpdateBlock: (id: string, patch: Partial<DiagramadorBlock>) => void;
   onUpdateMetadata: (patch: Partial<DiagramadorMetadata>) => void;
+  onPageCountChange?: (totalPages: number) => void;
 }
 
 function EditableActBlock({
@@ -61,13 +62,50 @@ function EditableActBlock({
       style={{
         columnSpan: block.spanAllColumns ? "all" : "none",
       }}
-      className={`mb-3 cursor-text rounded-[2px] outline-none transition print:ring-0 ${
+      className={`mb-2.5 cursor-text rounded-[2px] outline-none transition print:ring-0 ${
+        block.spanAllColumns ? "gazette-span-all" : ""
+      } ${
         isSelected
           ? "ring-2 ring-primary/50 ring-offset-2"
           : "hover:bg-blue-50/25 focus:ring-2 focus:ring-primary/50"
       }`}
     />
   );
+}
+
+function createMeasurementNodeForBlock(block: DiagramadorBlock): HTMLElement {
+  const wrapper = document.createElement("div");
+  if (block.spanAllColumns) {
+    wrapper.style.columnSpan = "all";
+    wrapper.className = "gazette-span-all";
+  }
+
+  if (block.type === "section-box") {
+    wrapper.className = `${wrapper.className} mb-2.5 flex min-h-[34px] flex-col border-[1.5px] border-black px-2 py-1.5 text-center`.trim();
+    wrapper.style.breakInside = "avoid";
+    const t = document.createElement("div");
+    t.className = "text-[1.02em] font-bold uppercase leading-tight";
+    t.textContent = block.title || "PREFEITURA MUNICIPAL";
+    wrapper.appendChild(t);
+    if (block.subtitle) {
+      const s = document.createElement("div");
+      s.className = "mt-0.5 text-[0.95em] font-bold uppercase leading-tight";
+      s.textContent = block.subtitle;
+      wrapper.appendChild(s);
+    }
+    return wrapper;
+  }
+
+  if (block.type === "act-category") {
+    wrapper.className = `${wrapper.className} mb-2 flex min-h-[28px] flex-col border border-black px-2 py-1 text-center text-[0.98em] font-bold uppercase leading-tight`.trim();
+    wrapper.style.breakInside = "avoid";
+    wrapper.textContent = block.title || "DECRETO";
+    return wrapper;
+  }
+
+  wrapper.className = `${wrapper.className} mb-2.5`.trim();
+  wrapper.innerHTML = block.html;
+  return wrapper;
 }
 
 function getFontStack(fontFamily: DiagramadorDocument["settings"]["fontFamily"]): string {
@@ -247,6 +285,7 @@ export function A4Preview({
   onSelectBlock,
   onUpdateBlock,
   onUpdateMetadata,
+  onPageCountChange,
 }: A4PreviewProps) {
   const { metadata, settings, expediente, blocks } = doc;
   const fontStack = getFontStack(settings.fontFamily);
@@ -257,6 +296,153 @@ export function A4Preview({
   const contentStartPage =
     1 + (settings.includeCover ? 1 : 0) + (settings.includeExpediente ? 1 : 0);
 
+  const marginV = settings.marginVerticalMm ?? settings.marginMm;
+  const marginH = settings.marginHorizontalMm ?? settings.marginMm;
+  const innerWidthMm = Math.max(120, 210 - marginH * 2);
+  // Altura útil exata da folha A4 descontando margens + cabeçalho + rodapé
+  const usableHeightMm = Math.max(175, 297 - marginV * 2 - 26);
+  // Em 2 ou 3 colunas, limita cada imagem de PDF à metade da altura útil (2 por coluna = 4 por página em 2 colunas)
+  const pdfMaxHeightMm =
+    settings.columns === 1
+      ? Math.max(160, usableHeightMm - 4)
+      : Math.max(80, Math.floor((usableHeightMm - 10) / 2));
+
+  const measurerRef = useRef<HTMLDivElement | null>(null);
+  const [paginatedBlocks, setPaginatedBlocks] = useState<DiagramadorBlock[][]>(() => [
+    blocks,
+  ]);
+
+  // Paginador real por altura A4: enche Coluna 1 -> pula para Coluna 2 (e 3) -> cria novas páginas A4 automaticamente
+  useEffect(() => {
+    let cancelled = false;
+
+    const timer = window.setTimeout(() => {
+      void (async () => {
+        const measurer = measurerRef.current;
+        if (!measurer || blocks.length === 0) {
+          if (!cancelled) setPaginatedBlocks([blocks]);
+          return;
+        }
+
+        // Pré-decodifica todas as imagens (PDFs inseridos) para medição 100% precisa
+        const allNodes = blocks.map((b) => createMeasurementNodeForBlock(b));
+        const decodePromises: Promise<void>[] = [];
+        for (const node of allNodes) {
+          node.querySelectorAll("img").forEach((img) => {
+            if (typeof img.decode === "function") {
+              decodePromises.push(img.decode().catch(() => {}));
+            }
+          });
+        }
+        if (decodePromises.length > 0) {
+          await Promise.all(decodePromises);
+        }
+        if (cancelled || !measurerRef.current) return;
+
+        const pages: DiagramadorBlock[][] = [];
+        let currentPage: DiagramadorBlock[] = [];
+        measurer.innerHTML = "";
+
+        const hasOverflow = () => {
+          if (settings.columns === 1) {
+            return measurer.scrollHeight > measurer.clientHeight + 3;
+          }
+          return measurer.scrollWidth > measurer.clientWidth + 3;
+        };
+
+        for (let i = 0; i < blocks.length; i++) {
+          const block = blocks[i];
+          const node = allNodes[i];
+          measurer.appendChild(node);
+
+          if (currentPage.length > 0 && hasOverflow()) {
+            measurer.removeChild(node);
+
+            // Se o último item da página atual era um cabeçalho de seção/categoria sozinho, leva junto para a próxima página
+            const carried: DiagramadorBlock[] = [];
+            while (
+              currentPage.length > 1 &&
+              (currentPage[currentPage.length - 1].type === "section-box" ||
+                currentPage[currentPage.length - 1].type === "act-category")
+            ) {
+              const popped = currentPage.pop();
+              if (popped) carried.unshift(popped);
+            }
+
+            pages.push(currentPage);
+            currentPage = [...carried, block];
+            measurer.innerHTML = "";
+            for (const cb of carried) {
+              measurer.appendChild(createMeasurementNodeForBlock(cb));
+            }
+            measurer.appendChild(node);
+          } else {
+            currentPage.push(block);
+          }
+        }
+
+        if (currentPage.length > 0) {
+          pages.push(currentPage);
+        }
+
+        measurer.innerHTML = "";
+
+        if (!cancelled) {
+          const finalPages = pages.length > 0 ? pages : [blocks];
+          setPaginatedBlocks(finalPages);
+          const total =
+            (settings.includeCover ? 1 : 0) +
+            (settings.includeExpediente ? 1 : 0) +
+            finalPages.length +
+            (settings.includeBackCover ? 1 : 0);
+          onPageCountChange?.(total);
+        }
+      })();
+    }, 180);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [
+    blocks,
+    settings.columns,
+    settings.columnGapMm,
+    settings.fontFamily,
+    settings.fontSizePt,
+    settings.lineHeight,
+    settings.paragraphSpacingPx,
+    settings.ementaIndentPercent,
+    settings.orderedListIndentPx,
+    settings.unorderedListIndentPx,
+    settings.listItemGapPx,
+    settings.marginMm,
+    settings.marginHorizontalMm,
+    settings.marginVerticalMm,
+    settings.includeCover,
+    settings.includeExpediente,
+    settings.includeBackCover,
+    onPageCountChange,
+  ]);
+
+  const contentBoxStyle: CSSProperties = {
+    height: `${usableHeightMm}mm`,
+    columnCount: settings.columns,
+    columnGap: `${settings.columnGapMm}mm`,
+    columnFill: "auto",
+    columnRule: settings.columnRule ? "0.75px solid #d4d4d8" : "none",
+    fontSize: `${settings.fontSizePt}pt`,
+    lineHeight: settings.lineHeight,
+    textAlign: settings.textAlign,
+    "--gazette-para-gap": `${settings.paragraphSpacingPx}px`,
+    "--gazette-ementa-indent": `${settings.ementaIndentPercent ?? 35}%`,
+    "--gazette-ol-indent": `${settings.orderedListIndentPx ?? 22}px`,
+    "--gazette-ul-indent": `${settings.unorderedListIndentPx ?? 18}px`,
+    "--gazette-li-gap": `${settings.listItemGapPx ?? 3}px`,
+    "--gazette-usable-h": `${usableHeightMm}mm`,
+    "--gazette-pdf-max-h": `${pdfMaxHeightMm}mm`,
+  } as CSSProperties;
+
   const scaleStyle: CSSProperties =
     zoom === 1
       ? {}
@@ -266,10 +452,24 @@ export function A4Preview({
         };
 
   return (
-    <div
-      className="flex flex-col items-center gap-6 pb-12 print:block print:gap-0 print:pb-0"
-      style={scaleStyle}
-    >
+    <>
+      {/* Medidor A4 oculto (mesma geometria exata da página A4 para quebra automática) */}
+      <div
+        ref={measurerRef}
+        aria-hidden="true"
+        className="gazette-content pointer-events-none fixed -left-[99999px] top-0 overflow-hidden bg-white text-black print:hidden"
+        style={{
+          ...contentBoxStyle,
+          width: `${innerWidthMm}mm`,
+          fontFamily: fontStack,
+          visibility: "hidden",
+        }}
+      />
+
+      <div
+        className="flex flex-col items-center gap-6 pb-12 print:block print:gap-0 print:pb-0"
+        style={scaleStyle}
+      >
       {/* PÁGINA 1: CAPA PADRÃO (fiel ao 1550.pdf) */}
       {settings.includeCover && (
         <section
@@ -491,159 +691,145 @@ export function A4Preview({
         </section>
       )}
 
-      {/* PÁGINAS DE CONTEÚDO (Atos Oficiais em 2 ou 3 colunas) */}
-      <section
-        className="gazette-sheet gazette-flow-sheet relative flex min-h-[297mm] w-[210mm] shrink-0 flex-col bg-white text-black shadow-[0_12px_40px_rgba(15,23,42,0.16)] print:shadow-none"
-        style={{
-          padding: `${settings.marginVerticalMm ?? settings.marginMm}mm ${settings.marginHorizontalMm ?? settings.marginMm}mm`,
-          fontFamily: fontStack,
-        }}
-      >
-        <RunningHeader doc={doc} fontStack={fontStack} />
-
-        <div
-          className="gazette-content flex-1"
-          style={
-            {
-              columnCount: settings.columns,
-              columnGap: `${settings.columnGapMm}mm`,
-              columnRule: settings.columnRule ? "0.75px solid #d4d4d8" : "none",
-              fontSize: `${settings.fontSizePt}pt`,
-              lineHeight: settings.lineHeight,
-              textAlign: settings.textAlign,
-              "--gazette-para-gap": `${settings.paragraphSpacingPx}px`,
-              "--gazette-ementa-indent": `${settings.ementaIndentPercent ?? 35}%`,
-              "--gazette-ol-indent": `${settings.orderedListIndentPx ?? 22}px`,
-              "--gazette-ul-indent": `${settings.unorderedListIndentPx ?? 18}px`,
-              "--gazette-li-gap": `${settings.listItemGapPx ?? 3}px`,
-            } as CSSProperties
-          }
+      {/* PÁGINAS DE CONTEÚDO A4 (quebra automática por altura A4: Coluna 1 -> Coluna 2 -> Nova Página) */}
+      {paginatedBlocks.map((pageBlocks, pageIdx) => (
+        <section
+          key={`content-page-${pageIdx}`}
+          className="gazette-sheet relative flex h-[297mm] w-[210mm] shrink-0 flex-col overflow-hidden bg-white text-black shadow-[0_12px_40px_rgba(15,23,42,0.16)] print:shadow-none"
+          style={{
+            padding: `${marginV}mm ${marginH}mm`,
+            fontFamily: fontStack,
+          }}
         >
-          {blocks.map((block) => {
-            const isSelected = selectedBlockId === block.id;
-            const selectionRing = isSelected
-              ? "ring-2 ring-primary/60 ring-offset-2 rounded-[2px] print:ring-0"
-              : "hover:bg-blue-50/30 rounded-[2px] print:hover:bg-transparent";
+          <RunningHeader doc={doc} fontStack={fontStack} />
 
-            if (block.type === "section-box") {
-              const hAlign = block.horizontalAlign ?? "center";
-              const vAlign = block.verticalAlign ?? "middle";
-              const justifyClass =
-                vAlign === "top"
-                  ? "justify-start"
-                  : vAlign === "bottom"
-                  ? "justify-end"
-                  : "justify-center";
-              const textAlignClass =
-                hAlign === "left"
-                  ? "text-left"
-                  : hAlign === "right"
-                  ? "text-right"
-                  : "text-center";
+          <div className="gazette-content overflow-hidden" style={contentBoxStyle}>
+            {pageBlocks.map((block) => {
+              const isSelected = selectedBlockId === block.id;
+              const selectionRing = isSelected
+                ? "ring-2 ring-primary/60 ring-offset-2 rounded-[2px] print:ring-0"
+                : "hover:bg-blue-50/30 rounded-[2px] print:hover:bg-transparent";
 
-              return (
-                <div
-                  key={block.id}
-                  onClick={() => onSelectBlock(block.id)}
-                  style={{
-                    columnSpan: block.spanAllColumns ? "all" : "none",
-                    breakInside: "avoid",
-                    breakAfter: "avoid",
-                  }}
-                  className={`mb-2.5 flex min-h-[34px] flex-col border-[1.5px] border-black px-2 py-1.5 transition ${justifyClass} ${textAlignClass} ${selectionRing}`}
-                >
+              if (block.type === "section-box") {
+                const hAlign = block.horizontalAlign ?? "center";
+                const vAlign = block.verticalAlign ?? "middle";
+                const justifyClass =
+                  vAlign === "top"
+                    ? "justify-start"
+                    : vAlign === "bottom"
+                    ? "justify-end"
+                    : "justify-center";
+                const textAlignClass =
+                  hAlign === "left"
+                    ? "text-left"
+                    : hAlign === "right"
+                    ? "text-right"
+                    : "text-center";
+
+                return (
                   <div
-                    contentEditable
-                    suppressContentEditableWarning
-                    onFocus={() => onSelectBlock(block.id)}
-                    onBlur={(e) =>
-                      onUpdateBlock(block.id, {
-                        title: e.currentTarget.textContent?.trim() || "",
-                      })
-                    }
-                    className="cursor-text text-[1.02em] font-bold uppercase leading-tight outline-none"
+                    key={block.id}
+                    onClick={() => onSelectBlock(block.id)}
+                    style={{
+                      columnSpan: block.spanAllColumns ? "all" : "none",
+                      breakInside: "avoid",
+                      breakAfter: "avoid",
+                    }}
+                    className={`mb-2.5 flex min-h-[34px] flex-col border-[1.5px] border-black px-2 py-1.5 transition ${justifyClass} ${textAlignClass} ${selectionRing}`}
                   >
-                    {block.title || "PREFEITURA MUNICIPAL"}
-                  </div>
-                  {block.subtitle !== undefined && block.subtitle !== "" && (
                     <div
                       contentEditable
                       suppressContentEditableWarning
                       onFocus={() => onSelectBlock(block.id)}
                       onBlur={(e) =>
                         onUpdateBlock(block.id, {
-                          subtitle: e.currentTarget.textContent?.trim() || "",
+                          title: e.currentTarget.textContent?.trim() || "",
                         })
                       }
-                      className="mt-0.5 cursor-text text-[0.95em] font-bold uppercase leading-tight outline-none"
+                      className="cursor-text text-[1.02em] font-bold uppercase leading-tight outline-none"
                     >
-                      {block.subtitle}
+                      {block.title || "PREFEITURA MUNICIPAL"}
                     </div>
-                  )}
-                </div>
-              );
-            }
+                    {block.subtitle !== undefined && block.subtitle !== "" && (
+                      <div
+                        contentEditable
+                        suppressContentEditableWarning
+                        onFocus={() => onSelectBlock(block.id)}
+                        onBlur={(e) =>
+                          onUpdateBlock(block.id, {
+                            subtitle: e.currentTarget.textContent?.trim() || "",
+                          })
+                        }
+                        className="mt-0.5 cursor-text text-[0.95em] font-bold uppercase leading-tight outline-none"
+                      >
+                        {block.subtitle}
+                      </div>
+                    )}
+                  </div>
+                );
+              }
 
-            if (block.type === "act-category") {
-              const hAlign = block.horizontalAlign ?? "center";
-              const vAlign = block.verticalAlign ?? "middle";
-              const justifyClass =
-                vAlign === "top"
-                  ? "justify-start"
-                  : vAlign === "bottom"
-                  ? "justify-end"
-                  : "justify-center";
-              const textAlignClass =
-                hAlign === "left"
-                  ? "text-left"
-                  : hAlign === "right"
-                  ? "text-right"
-                  : "text-center";
+              if (block.type === "act-category") {
+                const hAlign = block.horizontalAlign ?? "center";
+                const vAlign = block.verticalAlign ?? "middle";
+                const justifyClass =
+                  vAlign === "top"
+                    ? "justify-start"
+                    : vAlign === "bottom"
+                    ? "justify-end"
+                    : "justify-center";
+                const textAlignClass =
+                  hAlign === "left"
+                    ? "text-left"
+                    : hAlign === "right"
+                    ? "text-right"
+                    : "text-center";
+
+                return (
+                  <div
+                    key={block.id}
+                    contentEditable
+                    suppressContentEditableWarning
+                    onFocus={() => onSelectBlock(block.id)}
+                    onClick={() => onSelectBlock(block.id)}
+                    onBlur={(e) =>
+                      onUpdateBlock(block.id, {
+                        title: e.currentTarget.textContent?.trim() || "",
+                      })
+                    }
+                    style={{
+                      columnSpan: block.spanAllColumns ? "all" : "none",
+                      breakInside: "avoid",
+                      breakAfter: "avoid",
+                    }}
+                    className={`mb-2 flex min-h-[28px] cursor-text flex-col border border-black px-2 py-1 text-[0.98em] font-bold uppercase leading-tight outline-none transition ${justifyClass} ${textAlignClass} ${selectionRing}`}
+                  >
+                    {block.title || "DECRETO"}
+                  </div>
+                );
+              }
 
               return (
-                <div
+                <EditableActBlock
                   key={block.id}
-                  contentEditable
-                  suppressContentEditableWarning
-                  onFocus={() => onSelectBlock(block.id)}
-                  onClick={() => onSelectBlock(block.id)}
-                  onBlur={(e) =>
-                    onUpdateBlock(block.id, {
-                      title: e.currentTarget.textContent?.trim() || "",
-                    })
+                  block={block}
+                  isSelected={isSelected}
+                  onSelect={() => onSelectBlock(block.id)}
+                  onChangeHtml={(nextHtml) =>
+                    onUpdateBlock(block.id, { html: nextHtml })
                   }
-                  style={{
-                    columnSpan: block.spanAllColumns ? "all" : "none",
-                    breakInside: "avoid",
-                    breakAfter: "avoid",
-                  }}
-                  className={`mb-2 flex min-h-[28px] cursor-text flex-col border border-black px-2 py-1 text-[0.98em] font-bold uppercase leading-tight outline-none transition ${justifyClass} ${textAlignClass} ${selectionRing}`}
-                >
-                  {block.title || "DECRETO"}
-                </div>
+                />
               );
-            }
+            })}
+          </div>
 
-            return (
-              <EditableActBlock
-                key={block.id}
-                block={block}
-                isSelected={isSelected}
-                onSelect={() => onSelectBlock(block.id)}
-                onChangeHtml={(nextHtml) =>
-                  onUpdateBlock(block.id, { html: nextHtml })
-                }
-              />
-            );
-          })}
-        </div>
-
-        <RunningFooter
-          doc={doc}
-          pageNumber={contentStartPage}
-          fontStack={fontStack}
-        />
-      </section>
+          <RunningFooter
+            doc={doc}
+            pageNumber={contentStartPage + pageIdx}
+            fontStack={fontStack}
+          />
+        </section>
+      ))}
 
       {/* CONTRACAPA AZUL (opcional) */}
       {settings.includeBackCover && (
@@ -661,6 +847,7 @@ export function A4Preview({
           </p>
         </section>
       )}
-    </div>
+      </div>
+    </>
   );
 }

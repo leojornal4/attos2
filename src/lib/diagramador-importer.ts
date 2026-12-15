@@ -191,8 +191,18 @@ export function splitHtmlIntoGazetteBlocks(rawHtml: string): DiagramadorBlock[] 
     if (!text && tag !== "table") continue;
 
     if (tag === "table") {
-      buffer.push(el.outerHTML);
+      flushBuffer();
+      blocks.push({
+        id: makeId("act"),
+        type: "act-content",
+        html: el.outerHTML,
+      });
       continue;
+    }
+
+    // Inicia novo bloco em cada título de ato oficial para permitir paginação A4 limpa
+    if (ACT_TITLE_LINE_REGEX.test(text) && buffer.length > 0) {
+      flushBuffer();
     }
 
     // Detecta cabeçalho de órgão/secretaria (curto, maiúsculo ou padrão de secretaria)

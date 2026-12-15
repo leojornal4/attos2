@@ -327,6 +327,7 @@ export function EditionLayoutEditor() {
   const [doc, setDoc] = useState<DiagramadorDocument>(() => createDefaultDocument());
   const [activeTab, setActiveTab] = useState<EditorTab>("estilo");
   const [selectedBlockId, setSelectedBlockId] = useState<string | null>("blk-act-1");
+  const [totalPagesCount, setTotalPagesCount] = useState<number>(3);
   const [zoom, setZoom] = useState<number>(0.72);
   const [importing, setImporting] = useState<"word" | "pdf" | "embed-pdf" | null>(null);
   const [importProgress, setImportProgress] = useState<ImportProgressState | null>(null);
@@ -567,19 +568,19 @@ export function EditionLayoutEditor() {
         return;
       }
 
-      const embedsHtml = renderedDocs
-        .map((rendered) => {
-          const imgsHtml = rendered.pageImages
-            .map(
-              (src, idx) =>
-                `<img src="${src}" alt="${rendered.fileName} - Página ${idx + 1}" />`
-            )
-            .join("");
-          return `<div class="gazette-pdf-embed" contenteditable="false" data-pdf-name="${rendered.fileName.replace(/"/g, "")}">${imgsHtml}</div>`;
-        })
-        .join("");
-
-      const fullEmbedHtml = `${embedsHtml}<p><br></p>`;
+      // Cria 1 bloco por página de PDF para permitir fluxo fluido entre Coluna 1 -> Coluna 2 -> Próxima Página A4
+      const pdfPageBlocks: DiagramadorBlock[] = [];
+      let pageCounter = 0;
+      for (const rendered of renderedDocs) {
+        rendered.pageImages.forEach((src, pIdx) => {
+          pageCounter++;
+          pdfPageBlocks.push({
+            id: `blk-pdf-${Date.now()}-${pageCounter}-${Math.random().toString(36).slice(2, 5)}`,
+            type: "act-content",
+            html: `<div class="gazette-pdf-embed" contenteditable="false" data-pdf-name="${rendered.fileName.replace(/"/g, "")}"><img src="${src}" alt="${rendered.fileName} - Página ${pIdx + 1}" /></div>`,
+          });
+        });
+      }
 
       const container = savedA4ContainerRef.current;
       const range = savedA4RangeRef.current;
@@ -589,58 +590,74 @@ export function EditionLayoutEditor() {
           ? `PDF "${renderedDocs[0].fileName}" (${totalPages} pág.)`
           : `${renderedDocs.length} PDFs (${totalPages} pág. no total)`;
 
+      // Se clicou no meio de um bloco de texto, divide o bloco exatamente onde o cursor estava e insere as páginas de PDF ali
       if (!embedAsNewBlockRef.current && container && range && document.body.contains(container)) {
         const blockId = container.getAttribute("data-diagramador-block-id");
         if (blockId) {
-          const temp = document.createElement("div");
-          temp.innerHTML = fullEmbedHtml;
-          const frag = document.createDocumentFragment();
-          while (temp.firstChild) {
-            frag.appendChild(temp.firstChild);
-          }
-
-          // Insere logo após o bloco/parágrafo onde o cursor está
           let anchorNode: Node | null = range.endContainer;
           while (anchorNode && anchorNode.parentNode !== container) {
             anchorNode = anchorNode.parentNode;
           }
-          if (anchorNode && anchorNode.parentNode === container) {
-            anchorNode.parentNode.insertBefore(frag, anchorNode.nextSibling);
-          } else {
-            container.appendChild(frag);
-          }
 
-          updateBlock(blockId, { html: container.innerHTML });
-          flashStatus(`${summaryLabel} inserido(s) na largura da coluna.`);
+          const childNodes = Array.from(container.childNodes);
+          const splitIndex = anchorNode ? childNodes.indexOf(anchorNode as ChildNode) : -1;
+
+          const serializeNodes = (nodes: ChildNode[]): string => {
+            const tmp = document.createElement("div");
+            nodes.forEach((n) => tmp.appendChild(n.cloneNode(true)));
+            return tmp.innerHTML.trim();
+          };
+
+          const beforeHtml =
+            splitIndex >= 0 ? serializeNodes(childNodes.slice(0, splitIndex + 1)) : container.innerHTML.trim();
+          const afterHtml =
+            splitIndex >= 0 ? serializeNodes(childNodes.slice(splitIndex + 1)) : "";
+
+          setDoc((prev) => {
+            const idx = prev.blocks.findIndex((b) => b.id === blockId);
+            if (idx < 0) return { ...prev, blocks: [...prev.blocks, ...pdfPageBlocks] };
+            const current = prev.blocks[idx];
+            const replacement: DiagramadorBlock[] = [];
+            if (beforeHtml) {
+              replacement.push({ ...current, html: beforeHtml });
+            }
+            replacement.push(...pdfPageBlocks);
+            if (afterHtml) {
+              replacement.push({
+                id: `blk-after-${Date.now()}`,
+                type: "act-content",
+                html: afterHtml,
+              });
+            }
+            const next = [...prev.blocks];
+            next.splice(idx, 1, ...replacement);
+            return { ...prev, blocks: next };
+          });
+
+          setSelectedBlockId(pdfPageBlocks[0]?.id ?? null);
+          flashStatus(
+            `${summaryLabel} inserido(s) e paginado(s) automaticamente em A4 (2 por coluna).`
+          );
           return;
         }
       }
 
-      // Quando clicado em "+ Anexar PDFs" ou sem cursor ativo: cria bloco(s) dedicado(s)
-      const newBlocks: DiagramadorBlock[] = renderedDocs.map((rendered, idx) => ({
-        id: `blk-pdf-${Date.now()}-${idx}`,
-        type: "act-content",
-        html: `<div class="gazette-pdf-embed" contenteditable="false" data-pdf-name="${rendered.fileName.replace(/"/g, "")}">${rendered.pageImages
-          .map(
-            (src, pIdx) =>
-              `<img src="${src}" alt="${rendered.fileName} - Página ${pIdx + 1}" />`
-          )
-          .join("")}</div><p><br></p>`,
-      }));
-
+      // Quando clicado em "+ Anexar PDFs" ou sem cursor ativo: insere após o bloco selecionado
       setDoc((prev) => {
         const idx = selectedBlockId
           ? prev.blocks.findIndex((b) => b.id === selectedBlockId)
           : -1;
         if (idx >= 0) {
           const next = [...prev.blocks];
-          next.splice(idx + 1, 0, ...newBlocks);
+          next.splice(idx + 1, 0, ...pdfPageBlocks);
           return { ...prev, blocks: next };
         }
-        return { ...prev, blocks: [...prev.blocks, ...newBlocks] };
+        return { ...prev, blocks: [...prev.blocks, ...pdfPageBlocks] };
       });
-      setSelectedBlockId(newBlocks[0]?.id ?? null);
-      flashStatus(`${summaryLabel} inserido(s) como bloco(s) na coluna.`);
+      setSelectedBlockId(pdfPageBlocks[0]?.id ?? null);
+      flashStatus(
+        `${summaryLabel} inserido(s) e paginado(s) automaticamente em A4 (2 por coluna).`
+      );
     } catch (err) {
       flashStatus(
         err instanceof Error
@@ -2375,7 +2392,11 @@ export function EditionLayoutEditor() {
               </button>
             </div>
 
-            <div className="flex items-center gap-1 rounded-xl border border-zinc-200 bg-zinc-50 px-1.5 py-0.5">
+            <div className="flex items-center gap-2">
+              <Badge variant="secondary" className="hidden sm:inline-flex">
+                {totalPagesCount} {totalPagesCount === 1 ? "pág. A4" : "págs. A4"}
+              </Badge>
+              <div className="flex items-center gap-1 rounded-xl border border-zinc-200 bg-zinc-50 px-1.5 py-0.5">
               <button
                 type="button"
                 onClick={() => setZoom((z) => Math.max(0.45, Number((z - 0.1).toFixed(2))))}
@@ -2395,6 +2416,7 @@ export function EditionLayoutEditor() {
               >
                 <ZoomIn className="h-3.5 w-3.5" />
               </button>
+              </div>
             </div>
 
             {importProgress && (
@@ -2426,6 +2448,7 @@ export function EditionLayoutEditor() {
               onSelectBlock={(id) => setSelectedBlockId(id)}
               onUpdateBlock={updateBlock}
               onUpdateMetadata={updateMetadata}
+              onPageCountChange={setTotalPagesCount}
             />
           </div>
         </div>
