@@ -1332,6 +1332,40 @@ export function EditionLayoutEditor() {
     }
   }
 
+  function applyLineHeightToSelection(val: string) {
+    const container = getActiveA4EditableContainer();
+    if (!container) return;
+
+    const cells = getA4SelectedTableCells(container);
+    if (cells.length > 0) {
+      for (const cell of cells) {
+        if (val === "default") {
+          cell.style.removeProperty("--gazette-tbl-lh");
+          cell.style.removeProperty("line-height");
+        } else {
+          cell.style.setProperty("--gazette-tbl-lh", val);
+          cell.style.setProperty("line-height", val, "important");
+        }
+      }
+      syncActiveA4Container(container);
+      return;
+    }
+
+    const paragraphs = getA4SelectedParagraphs(container);
+    if (paragraphs.length > 0) {
+      for (const p of paragraphs) {
+        if (val === "default") {
+          p.style.removeProperty("--gazette-line-height");
+          p.style.removeProperty("line-height");
+        } else {
+          p.style.setProperty("--gazette-line-height", val);
+          p.style.setProperty("line-height", val, "important");
+        }
+      }
+      syncActiveA4Container(container);
+    }
+  }
+
   function standardizeAllHeaderBoxes() {
     if (typeof window === "undefined") return;
     const parser = new DOMParser();
@@ -3376,6 +3410,32 @@ export function EditionLayoutEditor() {
               >
                 A+
               </button>
+              <select
+                aria-label="Entrelinha da seleção"
+                defaultValue=""
+                onChange={(e) => {
+                  const val = e.target.value;
+                  if (val) applyLineHeightToSelection(val);
+                  e.target.value = "";
+                }}
+                className="h-7 rounded-lg border border-zinc-200 bg-zinc-50 px-1.5 text-[11px] font-medium text-zinc-700 outline-none hover:bg-white"
+                title="Ajustar entrelinha somente do texto selecionado"
+              >
+                <option value="" disabled>
+                  Entrelinha
+                </option>
+                <option value="default">Padrão</option>
+                <option value="1.0">1.00×</option>
+                <option value="1.05">1.05×</option>
+                <option value="1.1">1.10×</option>
+                <option value="1.15">1.15×</option>
+                <option value="1.2">1.20×</option>
+                <option value="1.25">1.25×</option>
+                <option value="1.3">1.30×</option>
+                <option value="1.4">1.40×</option>
+                <option value="1.5">1.50×</option>
+                <option value="1.6">1.60×</option>
+              </select>
               <span className="mx-1 h-4 w-px bg-zinc-200" />
               <button
                 type="button"
