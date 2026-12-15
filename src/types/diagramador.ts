@@ -12,6 +12,7 @@ export interface DiagramadorBlock {
   html: string;
   spanAllColumns?: boolean;
   pageBreakBefore?: boolean;
+  imageWidthPercent?: number;
   horizontalAlign?: "left" | "center" | "right";
   verticalAlign?: "top" | "middle" | "bottom";
 }

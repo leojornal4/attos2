@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState, type CSSProperties } from "react";
-import { Trash2 } from "lucide-react";
+import { Minus, Plus, Trash2 } from "lucide-react";
 import type {
   DiagramadorBlock,
   DiagramadorDocument,
@@ -24,20 +24,28 @@ interface A4PreviewProps {
 function EditableActBlock({
   block,
   isSelected,
+  zoom,
   onSelect,
   onChangeHtml,
+  onResizeImage,
   onDelete,
 }: {
   block: DiagramadorBlock;
   isSelected: boolean;
+  zoom: number;
   onSelect: () => void;
   onChangeHtml: (nextHtml: string) => void;
+  onResizeImage: (widthPercent: number) => void;
   onDelete: () => void;
 }) {
   const ref = useRef<HTMLDivElement | null>(null);
+  const boxRef = useRef<HTMLDivElement | null>(null);
   const initializedRef = useRef<boolean>(false);
   const lastHtmlRef = useRef<string>(block.html);
   const isPdfBlock = block.html.includes("gazette-pdf-embed");
+  const isCalhau = block.html.includes('data-pdf-name="Calhau');
+  const widthPct = block.imageWidthPercent ?? 100;
+  const [draggingWidth, setDraggingWidth] = useState<number | null>(null);
 
   useEffect(() => {
     if (!ref.current) return;
@@ -53,9 +61,60 @@ function EditableActBlock({
     }
   }, [block.html]);
 
+  // Aplica a largura redimensionada diretamente na imagem do Calhau/PDF
+  const activeWidthPct = draggingWidth ?? widthPct;
+  useEffect(() => {
+    if (!isPdfBlock || !ref.current) return;
+    ref.current.querySelectorAll("img").forEach((img) => {
+      img.style.width = `${activeWidthPct}%`;
+      img.style.marginLeft = "auto";
+      img.style.marginRight = "auto";
+    });
+  }, [isPdfBlock, activeWidthPct, block.html]);
+
+  function startPointerResize(e: React.PointerEvent<HTMLDivElement>) {
+    e.preventDefault();
+    e.stopPropagation();
+    onSelect();
+    const containerEl = boxRef.current;
+    if (!containerEl) return;
+    const containerWidth = containerEl.getBoundingClientRect().width / Math.max(0.25, zoom);
+    if (containerWidth <= 0) return;
+
+    const startX = e.clientX;
+    const startY = e.clientY;
+    const startPct = widthPct;
+
+    let latestPct = startPct;
+
+    const handleMove = (ev: PointerEvent) => {
+      const dx = (ev.clientX - startX) / Math.max(0.25, zoom);
+      const dy = (ev.clientY - startY) / Math.max(0.25, zoom);
+      // Usa o eixo com maior movimento para redimensionar de forma natural em qualquer direção
+      const delta = Math.abs(dx) >= Math.abs(dy) ? dx : dy;
+      const next = Math.max(
+        15,
+        Math.min(100, Math.round(startPct + (delta / containerWidth) * 100))
+      );
+      latestPct = next;
+      setDraggingWidth(next);
+    };
+
+    const handleUp = () => {
+      window.removeEventListener("pointermove", handleMove);
+      window.removeEventListener("pointerup", handleUp);
+      setDraggingWidth(null);
+      onResizeImage(latestPct);
+    };
+
+    window.addEventListener("pointermove", handleMove);
+    window.addEventListener("pointerup", handleUp);
+  }
+
   if (isPdfBlock) {
     return (
       <div
+        ref={boxRef}
         onClick={onSelect}
         style={{
           columnSpan: block.spanAllColumns ? "all" : "none",
@@ -63,30 +122,75 @@ function EditableActBlock({
         className={`group relative cursor-pointer rounded-[2px] transition print:ring-0 ${
           block.spanAllColumns ? "gazette-span-all" : ""
         } ${
-          isSelected
+          isSelected || draggingWidth !== null
             ? "ring-2 ring-primary/60 ring-offset-1"
             : "hover:ring-2 hover:ring-zinc-300"
         }`}
       >
-        <button
-          type="button"
-          onClick={(e) => {
-            e.stopPropagation();
-            onDelete();
-          }}
-          className={`absolute right-1.5 top-1.5 z-10 inline-flex items-center gap-1 rounded-lg border border-red-200 bg-white/95 px-2 py-1 text-[10px] font-semibold text-red-600 shadow-sm backdrop-blur transition hover:bg-red-50 print:hidden ${
-            isSelected ? "opacity-100" : "opacity-0 group-hover:opacity-100"
+        {/* Barra flutuante compacta: tamanho (- / %) / + e Remover */}
+        <div
+          className={`absolute right-1.5 top-1.5 z-10 flex items-center gap-1 rounded-lg border border-zinc-200 bg-white/95 px-1.5 py-0.5 text-[10px] font-semibold text-zinc-700 shadow-sm backdrop-blur transition print:hidden ${
+            isSelected || draggingWidth !== null
+              ? "opacity-100"
+              : "opacity-0 group-hover:opacity-100"
           }`}
-          title="Remover esta página de PDF"
         >
-          <Trash2 className="h-3 w-3" />
-          Remover PDF
-        </button>
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onResizeImage(Math.max(15, widthPct - 10));
+            }}
+            className="rounded p-0.5 hover:bg-zinc-100"
+            title="Diminuir tamanho"
+          >
+            <Minus className="h-3 w-3" />
+          </button>
+          <span className="min-w-[28px] text-center">{activeWidthPct}%</span>
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onResizeImage(Math.min(100, widthPct + 10));
+            }}
+            className="rounded p-0.5 hover:bg-zinc-100"
+            title="Aumentar tamanho"
+          >
+            <Plus className="h-3 w-3" />
+          </button>
+          <span className="mx-0.5 h-3 w-px bg-zinc-200" />
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onDelete();
+            }}
+            className="inline-flex items-center gap-0.5 rounded px-1 py-0.5 text-red-600 hover:bg-red-50"
+            title={isCalhau ? "Remover calhau" : "Remover esta página de PDF"}
+          >
+            <Trash2 className="h-3 w-3" />
+            Remover
+          </button>
+        </div>
+
         <div
           ref={ref}
           data-diagramador-block-id={block.id}
           className="outline-none"
         />
+
+        {/* Alça tátil de arrastar para redimensionar na mão (canto inferior direito) */}
+        <div
+          onPointerDown={startPointerResize}
+          title="Clique e arraste para redimensionar"
+          className={`absolute bottom-1 right-1 z-10 flex h-5 w-5 cursor-nwse-resize items-center justify-center rounded-full border-2 border-white bg-primary shadow-md transition print:hidden ${
+            isSelected || draggingWidth !== null
+              ? "opacity-100 scale-100"
+              : "opacity-0 scale-90 group-hover:opacity-100 group-hover:scale-100"
+          }`}
+        >
+          <span className="h-1.5 w-1.5 rounded-full bg-white" />
+        </div>
       </div>
     );
   }
@@ -169,6 +273,13 @@ function createMeasurementNodeForBlock(block: DiagramadorBlock): HTMLElement {
 
   wrapper.className = wrapper.className.trim();
   wrapper.innerHTML = block.html;
+  if (block.imageWidthPercent && block.imageWidthPercent < 100) {
+    wrapper.querySelectorAll("img").forEach((img) => {
+      img.style.width = `${block.imageWidthPercent}%`;
+      img.style.marginLeft = "auto";
+      img.style.marginRight = "auto";
+    });
+  }
   return wrapper;
 }
 
@@ -1053,9 +1164,13 @@ export function A4Preview({
                   key={block.id}
                   block={block}
                   isSelected={isSelected}
+                  zoom={zoom}
                   onSelect={() => onSelectBlock(block.id)}
                   onChangeHtml={(nextHtml) =>
                     onUpdateBlock(block.id, { html: nextHtml })
+                  }
+                  onResizeImage={(widthPercent) =>
+                    onUpdateBlock(block.id, { imageWidthPercent: widthPercent })
                   }
                   onDelete={() => onDeleteBlock(block.id)}
                 />
