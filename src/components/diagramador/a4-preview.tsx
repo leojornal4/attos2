@@ -62,7 +62,7 @@ function EditableActBlock({
       style={{
         columnSpan: block.spanAllColumns ? "all" : "none",
       }}
-      className={`mb-2.5 cursor-text rounded-[2px] outline-none transition print:ring-0 ${
+      className={`cursor-text rounded-[2px] outline-none transition print:ring-0 ${
         block.spanAllColumns ? "gazette-span-all" : ""
       } ${
         isSelected
@@ -103,7 +103,7 @@ function createMeasurementNodeForBlock(block: DiagramadorBlock): HTMLElement {
     return wrapper;
   }
 
-  wrapper.className = `${wrapper.className} mb-2.5`.trim();
+  wrapper.className = wrapper.className.trim();
   wrapper.innerHTML = block.html;
   return wrapper;
 }

@@ -426,8 +426,30 @@ export async function renderPdfPagesAsImages(
 }
 
 /**
- * Divide blocos `act-content` muito longos em blocos menores (até 2 elementos por bloco)
- * para que o texto preencha completamente a Coluna 2 antes de pular para a próxima página A4.
+ * Desembrulha divs genéricas (vindas do Word ou contentEditable) e devolve os elementos reais de fluxo
+ */
+function flattenFlowElements(container: Element): Element[] {
+  const out: Element[] = [];
+  for (const child of Array.from(container.children)) {
+    const tag = child.tagName.toLowerCase();
+    if (tag === "div" && !child.classList.contains("gazette-pdf-embed")) {
+      if (child.children.length > 0) {
+        out.push(...flattenFlowElements(child));
+      } else if ((child.textContent || "").trim()) {
+        const p = container.ownerDocument.createElement("p");
+        p.innerHTML = child.innerHTML;
+        out.push(p);
+      }
+      continue;
+    }
+    out.push(child);
+  }
+  return out;
+}
+
+/**
+ * Divide blocos `act-content` longos (inclusive listas grandes e divs aninhadas) em unidades
+ * que fluem perfeitamente de Coluna 1 -> Coluna 2 -> Próxima Página A4 sem nunca cortar texto.
  */
 export function splitLongActBlocks(blocks: DiagramadorBlock[]): DiagramadorBlock[] {
   if (typeof window === "undefined") return blocks;
@@ -447,48 +469,50 @@ export function splitLongActBlocks(blocks: DiagramadorBlock[]): DiagramadorBlock
       continue;
     }
 
-    const children = Array.from(root.children);
-    if (children.length <= 2) {
+    const elements = flattenFlowElements(root);
+    if (elements.length === 0) {
       result.push(block);
       continue;
     }
 
-    let chunk: string[] = [];
     let partIndex = 0;
-
-    const flushChunk = () => {
-      if (chunk.length === 0) return;
+    const pushPart = (html: string) => {
+      if (!html.trim()) return;
       result.push({
         ...block,
         id: partIndex === 0 ? block.id : `${block.id}-p${partIndex}`,
-        html: chunk.join("\n"),
+        html,
       });
-      chunk = [];
       partIndex++;
     };
 
-    for (const child of children) {
-      const tag = child.tagName.toLowerCase();
-      const isHeavy =
-        tag === "table" ||
-        tag === "ul" ||
-        tag === "ol" ||
-        child.classList.contains("gazette-pdf-embed");
+    for (const el of elements) {
+      const tag = el.tagName.toLowerCase();
 
-      if (isHeavy) {
-        flushChunk();
-        chunk.push(child.outerHTML);
-        flushChunk();
+      // Divide listas longas (> 5 itens) preservando a numeração (<ol start="...">)
+      if ((tag === "ol" || tag === "ul") && el.children.length > 5) {
+        const items = Array.from(el.children);
+        const initialStart =
+          tag === "ol" ? Math.max(1, parseInt(el.getAttribute("start") || "1", 10) || 1) : 1;
+        const inlineStyle = el.getAttribute("style");
+
+        for (let i = 0; i < items.length; i += 5) {
+          const slice = items.slice(i, i + 5);
+          const listEl = doc.createElement(tag);
+          if (tag === "ol" && initialStart + i > 1) {
+            listEl.setAttribute("start", String(initialStart + i));
+          }
+          if (inlineStyle) {
+            listEl.setAttribute("style", inlineStyle);
+          }
+          slice.forEach((li) => listEl.appendChild(li.cloneNode(true)));
+          pushPart(listEl.outerHTML);
+        }
         continue;
       }
 
-      chunk.push(child.outerHTML);
-      if (chunk.length >= 2) {
-        flushChunk();
-      }
+      pushPart(el.outerHTML);
     }
-
-    flushChunk();
   }
 
   return result;
