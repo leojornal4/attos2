@@ -370,6 +370,7 @@ export function EditionLayoutEditor() {
   const wordInputRef = useRef<HTMLInputElement | null>(null);
   const pdfInputRef = useRef<HTMLInputElement | null>(null);
   const embedPdfInputRef = useRef<HTMLInputElement | null>(null);
+  const calhauInputRef = useRef<HTMLInputElement | null>(null);
   const crestInputRef = useRef<HTMLInputElement | null>(null);
   const savedA4RangeRef = useRef<Range | null>(null);
   const savedA4ContainerRef = useRef<HTMLElement | null>(null);
@@ -925,6 +926,37 @@ export function EditionLayoutEditor() {
     }
   }
 
+  function handleCalhauUpload(files: FileList | null) {
+    if (!files || files.length === 0) return;
+    const file = files[0];
+    const reader = new FileReader();
+    reader.onload = () => {
+      const dataUrl = typeof reader.result === "string" ? reader.result : null;
+      if (!dataUrl) return;
+      const newId = `blk-calhau-${Date.now()}`;
+      const calhauBlock: DiagramadorBlock = {
+        id: newId,
+        type: "act-content",
+        html: `<div class="gazette-pdf-embed" contenteditable="false" data-pdf-name="Calhau - ${file.name.replace(/"/g, "")}"><img src="${dataUrl}" alt="Calhau institucional" /></div>`,
+      };
+      setDoc((prev) => {
+        const idx = selectedBlockId
+          ? prev.blocks.findIndex((b) => b.id === selectedBlockId)
+          : -1;
+        if (idx >= 0) {
+          const next = [...prev.blocks];
+          next.splice(idx + 1, 0, calhauBlock);
+          return { ...prev, blocks: next };
+        }
+        return { ...prev, blocks: [...prev.blocks, calhauBlock] };
+      });
+      setSelectedBlockId(newId);
+      flashStatus(`Calhau "${file.name}" inserido na coluna.`);
+    };
+    reader.readAsDataURL(file);
+    if (calhauInputRef.current) calhauInputRef.current.value = "";
+  }
+
   function handleCrestUpload(files: FileList | null) {
     if (!files || files.length === 0) return;
     const file = files[0];
@@ -1297,6 +1329,13 @@ export function EditionLayoutEditor() {
         multiple
         className="hidden"
         onChange={(e) => void handleEmbedPdfPages(e.target.files)}
+      />
+      <input
+        ref={calhauInputRef}
+        type="file"
+        accept="image/png,image/jpeg,image/webp"
+        className="hidden"
+        onChange={(e) => handleCalhauUpload(e.target.files)}
       />
       <input
         ref={crestInputRef}
@@ -2054,14 +2093,22 @@ export function EditionLayoutEditor() {
                   type="button"
                   disabled={importing !== null}
                   onClick={() => triggerEmbedPdf(true)}
-                  className="tactile-press col-span-2 flex items-center justify-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50/70 px-2.5 py-2 text-[11px] font-semibold text-rose-700 hover:bg-rose-100"
+                  className="tactile-press flex items-center justify-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50/70 px-2.5 py-2 text-[11px] font-semibold text-rose-700 hover:bg-rose-100"
                 >
                   {importing === "embed-pdf" ? (
                     <Loader2 className="h-3.5 w-3.5 animate-spin" />
                   ) : (
                     <FileUp className="h-3.5 w-3.5" />
                   )}
-                  Anexar PDF Completo (páginas na coluna)
+                  Anexar PDFs
+                </button>
+                <button
+                  type="button"
+                  onClick={() => calhauInputRef.current?.click()}
+                  className="tactile-press flex items-center justify-center gap-1.5 rounded-xl border border-blue-200 bg-blue-50/70 px-2.5 py-2 text-[11px] font-semibold text-blue-700 hover:bg-blue-100"
+                >
+                  <ImagePlus className="h-3.5 w-3.5" />
+                  Inserir Calhau
                 </button>
               </div>
 
