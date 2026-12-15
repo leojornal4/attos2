@@ -26,6 +26,9 @@ export interface DiagramadorSettings {
   textAlign: DiagramadorAlignment;
   columnRule: boolean;
   ementaIndentPercent: number;
+  orderedListIndentPx: number;
+  unorderedListIndentPx: number;
+  listItemGapPx: number;
   includeCover: boolean;
   includeExpediente: boolean;
   includeBackCover: boolean;
@@ -72,6 +75,9 @@ export const DEFAULT_DIAGRAMADOR_SETTINGS: DiagramadorSettings = {
   textAlign: "justify",
   columnRule: false,
   ementaIndentPercent: 35,
+  orderedListIndentPx: 22,
+  unorderedListIndentPx: 18,
+  listItemGapPx: 3,
   includeCover: true,
   includeExpediente: true,
   includeBackCover: false,

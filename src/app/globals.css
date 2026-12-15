@@ -124,16 +124,35 @@
 
 .gazette-content ul,
 .gazette-content ol {
-  margin: 0 0 var(--gazette-para-gap, 6px) 1.2em;
-  padding: 0;
+  margin-top: 0;
+  margin-right: 0;
+  margin-bottom: var(--gazette-para-gap, 6px);
+  margin-left: 0;
+  list-style-position: outside;
 }
 
 .gazette-content ul {
   list-style-type: disc;
+  padding-left: var(--gazette-ul-indent, 18px);
 }
 
 .gazette-content ol {
   list-style-type: decimal;
+  padding-left: var(--gazette-ol-indent, 22px);
+}
+
+.gazette-content li {
+  margin-bottom: var(--gazette-li-gap, 3px);
+}
+
+.gazette-content li:last-child {
+  margin-bottom: 0;
+}
+
+.gazette-content li > ul,
+.gazette-content li > ol {
+  margin-top: 2px;
+  margin-bottom: 0;
 }
 
 .gazette-content table {

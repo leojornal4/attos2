@@ -423,6 +423,9 @@ export function A4Preview({
               textAlign: settings.textAlign,
               "--gazette-para-gap": `${settings.paragraphSpacingPx}px`,
               "--gazette-ementa-indent": `${settings.ementaIndentPercent ?? 35}%`,
+              "--gazette-ol-indent": `${settings.orderedListIndentPx ?? 22}px`,
+              "--gazette-ul-indent": `${settings.unorderedListIndentPx ?? 18}px`,
+              "--gazette-li-gap": `${settings.listItemGapPx ?? 3}px`,
             } as CSSProperties
           }
         >

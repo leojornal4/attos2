@@ -74,6 +74,28 @@ export function smartFormatActHtml(rawHtml: string): string {
       continue;
     }
 
+    // Remove marcadores literais duplicados (ex.: "• texto" dentro de <li> vindo do Word)
+    if (tag === "ul" || tag === "ol") {
+      el.querySelectorAll("li").forEach((li) => {
+        // Desembrulha <li> que só contém uma sublista (evita "• •")
+        if (
+          li.children.length === 1 &&
+          (li.children[0].tagName === "UL" || li.children[0].tagName === "OL") &&
+          !Array.from(li.childNodes).some(
+            (n) => n.nodeType === Node.TEXT_NODE && (n.textContent || "").trim().length > 0
+          )
+        ) {
+          li.style.listStyleType = "none";
+        }
+        const firstTextNode = li.firstChild;
+        if (firstTextNode && firstTextNode.nodeType === Node.TEXT_NODE && firstTextNode.textContent) {
+          firstTextNode.textContent = firstTextNode.textContent.replace(/^\s*[•·▪◦]\s+/, "");
+        }
+      });
+      previousWasActTitle = false;
+      continue;
+    }
+
     const text = cleanGazetteLigatures((el.textContent || "").trim());
     if (!text) {
       el.remove();

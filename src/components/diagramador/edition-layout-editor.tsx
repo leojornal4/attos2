@@ -24,6 +24,7 @@ import {
   Italic,
   Layers,
   List,
+  ListOrdered,
   Loader2,
   Minus,
   Pilcrow,
@@ -739,6 +740,29 @@ export function EditionLayoutEditor() {
   function adjustA4Indent(deltaPercent: number) {
     const container = getActiveA4EditableContainer();
     if (!container) return;
+
+    // Se o cursor estiver dentro de uma lista (<ul> ou <ol>), ajusta a margem (padding-left) dessa lista específica
+    const sel = window.getSelection();
+    if (sel && sel.rangeCount > 0) {
+      let node: Node | null = sel.anchorNode;
+      while (node && node !== container) {
+        if (node instanceof HTMLUListElement || node instanceof HTMLOListElement) {
+          const defaultPx =
+            node.tagName === "OL"
+              ? doc.settings.orderedListIndentPx ?? 22
+              : doc.settings.unorderedListIndentPx ?? 18;
+          const currentInline = parseFloat(node.style.paddingLeft);
+          const base = Number.isFinite(currentInline) ? currentInline : defaultPx;
+          const stepPx = deltaPercent > 0 ? 4 : -4;
+          const nextPx = Math.max(8, Math.min(64, Math.round(base + stepPx)));
+          node.style.paddingLeft = `${nextPx}px`;
+          syncActiveA4Container(container);
+          return;
+        }
+        node = node.parentNode;
+      }
+    }
+
     const paragraphs = getA4SelectedParagraphs(container);
     if (paragraphs.length === 0) return;
 
@@ -1092,6 +1116,73 @@ export function EditionLayoutEditor() {
                   }
                   className="w-full accent-primary"
                 />
+              </div>
+
+              {/* Margem das Marcações (Numeral e Pontos) */}
+              <div className="space-y-2.5 rounded-xl border border-zinc-200/80 bg-zinc-50/60 p-3">
+                <p className="text-[11px] font-semibold uppercase tracking-wider text-zinc-500">
+                  Margem das Marcações (Listas)
+                </p>
+
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between text-[11px] text-zinc-600">
+                    <span>Numeral (1. 2. 10.)</span>
+                    <span className="font-semibold text-zinc-800">
+                      {doc.settings.orderedListIndentPx ?? 22} px
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={8}
+                    max={48}
+                    step={2}
+                    value={doc.settings.orderedListIndentPx ?? 22}
+                    onChange={(e) =>
+                      updateSettings({ orderedListIndentPx: Number(e.target.value) })
+                    }
+                    className="w-full accent-primary"
+                  />
+                </div>
+
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between text-[11px] text-zinc-600">
+                    <span>Pontos / Dots (•)</span>
+                    <span className="font-semibold text-zinc-800">
+                      {doc.settings.unorderedListIndentPx ?? 18} px
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={8}
+                    max={48}
+                    step={2}
+                    value={doc.settings.unorderedListIndentPx ?? 18}
+                    onChange={(e) =>
+                      updateSettings({ unorderedListIndentPx: Number(e.target.value) })
+                    }
+                    className="w-full accent-primary"
+                  />
+                </div>
+
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between text-[11px] text-zinc-600">
+                    <span>Espaço entre itens</span>
+                    <span className="font-semibold text-zinc-800">
+                      {doc.settings.listItemGapPx ?? 3} px
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0}
+                    max={12}
+                    step={1}
+                    value={doc.settings.listItemGapPx ?? 3}
+                    onChange={(e) =>
+                      updateSettings({ listItemGapPx: Number(e.target.value) })
+                    }
+                    className="w-full accent-primary"
+                  />
+                </div>
               </div>
 
               {/* Alinhamento */}
@@ -1700,9 +1791,18 @@ export function EditionLayoutEditor() {
                 onMouseDown={(e) => e.preventDefault()}
                 onClick={() => execOnA4("insertUnorderedList")}
                 className="rounded-lg p-1.5 text-zinc-700 hover:bg-zinc-100"
-                title="Lista"
+                title="Lista com pontos (•)"
               >
                 <List className="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => execOnA4("insertOrderedList")}
+                className="rounded-lg p-1.5 text-zinc-700 hover:bg-zinc-100"
+                title="Lista numerada (1. 2. 3.)"
+              >
+                <ListOrdered className="h-3.5 w-3.5" />
               </button>
               <span className="mx-1 h-4 w-px bg-zinc-200" />
               <button
