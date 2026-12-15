@@ -373,7 +373,8 @@ export async function importPdfFileForLayout(file: File): Promise<ImportResult> 
  */
 export async function renderPdfPagesAsImages(
   file: File,
-  scale = 2.0
+  scale = 2.0,
+  onPageProgress?: (currentPage: number, totalPages: number) => void
 ): Promise<{ fileName: string; pageCount: number; pageImages: string[] }> {
   const pdfjs = await import("pdfjs-dist");
   pdfjs.GlobalWorkerOptions.workerSrc = "/pdf.worker.min.mjs";
@@ -404,6 +405,7 @@ export async function renderPdfPagesAsImages(
     }).promise;
 
     pageImages.push(canvas.toDataURL("image/jpeg", 0.92));
+    onPageProgress?.(pageNum, total);
   }
 
   return {

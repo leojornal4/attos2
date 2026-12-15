@@ -13,6 +13,7 @@ import {
   ArrowUp,
   Bold,
   Check,
+  Clock,
   Columns2,
   Columns3,
   FileDown,
@@ -39,8 +40,11 @@ import {
   ZoomIn,
   ZoomOut,
 } from "lucide-react";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
+import { Progress } from "@/components/ui/progress";
 import { A4Preview } from "@/components/diagramador/a4-preview";
 import {
   applySmartAutoFormat,
@@ -62,6 +66,27 @@ const CREST_STORAGE_KEY = "attos2_diagramador_crest_v1";
 const DRAFT_STORAGE_KEY = "attos2_diagramador_draft_v1";
 
 type EditorTab = "estilo" | "blocos" | "capa";
+
+interface ImportProgressState {
+  title: string;
+  detail: string;
+  percent: number;
+  etaLabel: string;
+}
+
+function formatEtaRemaining(elapsedMs: number, progressFraction: number): string {
+  if (progressFraction <= 0.03 || elapsedMs < 250) {
+    return "Calculando tempo médio...";
+  }
+  const totalEstimatedMs = elapsedMs / progressFraction;
+  const remainingSec = Math.max(1, Math.round((totalEstimatedMs - elapsedMs) / 1000));
+  if (remainingSec < 60) {
+    return `~${remainingSec}s restantes`;
+  }
+  const mins = Math.floor(remainingSec / 60);
+  const secs = remainingSec % 60;
+  return secs > 0 ? `~${mins} min ${secs}s restantes` : `~${mins} min restantes`;
+}
 
 function RichBlockEditor({
   html,
@@ -304,6 +329,7 @@ export function EditionLayoutEditor() {
   const [selectedBlockId, setSelectedBlockId] = useState<string | null>("blk-act-1");
   const [zoom, setZoom] = useState<number>(0.72);
   const [importing, setImporting] = useState<"word" | "pdf" | "embed-pdf" | null>(null);
+  const [importProgress, setImportProgress] = useState<ImportProgressState | null>(null);
   const [importMode, setImportMode] = useState<"replace" | "append">("replace");
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [showExpedienteFields, setShowExpedienteFields] = useState(false);
@@ -390,12 +416,31 @@ export function EditionLayoutEditor() {
 
   async function handleImportWord(files: FileList | null) {
     if (!files || files.length === 0) return;
+    const fileList = Array.from(files);
+    const startedAt = Date.now();
     setImporting("word");
+    setImportProgress({
+      title: `Importando ${fileList.length === 1 ? "documento Word" : `${fileList.length} documentos Word`}`,
+      detail: `Lendo ${fileList[0].name}...`,
+      percent: 8,
+      etaLabel: "Calculando tempo médio...",
+    });
     try {
       const allBlocks: DiagramadorBlock[] = [];
-      for (const file of Array.from(files)) {
+      for (let i = 0; i < fileList.length; i++) {
+        const file = fileList[i];
         const res = await importWordFile(file);
         allBlocks.push(...res.blocks);
+        const fraction = (i + 1) / fileList.length;
+        setImportProgress({
+          title: `Importando Word (${i + 1} de ${fileList.length})`,
+          detail: file.name,
+          percent: Math.round(fraction * 100),
+          etaLabel:
+            i + 1 === fileList.length
+              ? "Concluindo..."
+              : formatEtaRemaining(Date.now() - startedAt, fraction),
+        });
       }
       setDoc((prev) => ({
         ...prev,
@@ -404,7 +449,7 @@ export function EditionLayoutEditor() {
       setSelectedBlockId(allBlocks[0]?.id ?? null);
       setActiveTab("estilo");
       flashStatus(
-        `${files.length === 1 ? files[0].name : `${files.length} arquivos Word`} importado(s) com ${allBlocks.length} bloco(s) formatados.`
+        `${fileList.length === 1 ? fileList[0].name : `${fileList.length} arquivos Word`} importado(s) com ${allBlocks.length} bloco(s) formatados.`
       );
     } catch (err) {
       flashStatus(
@@ -414,6 +459,7 @@ export function EditionLayoutEditor() {
       );
     } finally {
       setImporting(null);
+      setImportProgress(null);
       if (wordInputRef.current) wordInputRef.current.value = "";
     }
   }
@@ -422,8 +468,20 @@ export function EditionLayoutEditor() {
     if (!files || files.length === 0) return;
     const file = files[0];
     setImporting("pdf");
+    setImportProgress({
+      title: "Importando PDF da edição",
+      detail: `Extraindo capa e texto de ${file.name}...`,
+      percent: 30,
+      etaLabel: "Tempo médio: ~3s a 8s",
+    });
     try {
       const res = await importPdfFileForLayout(file);
+      setImportProgress({
+        title: "Importando PDF da edição",
+        detail: `Organizando ${res.blocks.length} blocos...`,
+        percent: 95,
+        etaLabel: "Concluindo...",
+      });
       setDoc((prev) => ({
         ...prev,
         metadata: {
@@ -448,6 +506,7 @@ export function EditionLayoutEditor() {
       );
     } finally {
       setImporting(null);
+      setImportProgress(null);
       if (pdfInputRef.current) pdfInputRef.current.value = "";
     }
   }
@@ -471,13 +530,32 @@ export function EditionLayoutEditor() {
   async function handleEmbedPdfPages(files: FileList | null) {
     if (!files || files.length === 0) return;
     const fileList = Array.from(files);
+    const startedAt = Date.now();
     setImporting("embed-pdf");
+    setImportProgress({
+      title: `Inserindo ${fileList.length === 1 ? "PDF" : `${fileList.length} PDFs`} na coluna`,
+      detail: `Preparando ${fileList[0].name}...`,
+      percent: 5,
+      etaLabel:
+        fileList.length > 1
+          ? `Tempo médio: ~${Math.max(2, fileList.length * 2)}s`
+          : "Calculando tempo médio...",
+    });
     try {
       const renderedDocs: { fileName: string; pageCount: number; pageImages: string[] }[] = [];
       let totalPages = 0;
 
-      for (const file of fileList) {
-        const rendered = await renderPdfPagesAsImages(file, 2.0);
+      for (let i = 0; i < fileList.length; i++) {
+        const file = fileList[i];
+        const rendered = await renderPdfPagesAsImages(file, 2.0, (currPage, docPages) => {
+          const fileFraction = (i + currPage / Math.max(1, docPages)) / fileList.length;
+          setImportProgress({
+            title: `Renderizando arquivo ${i + 1} de ${fileList.length}`,
+            detail: `${file.name} · página ${currPage} de ${docPages}`,
+            percent: Math.min(98, Math.round(fileFraction * 100)),
+            etaLabel: formatEtaRemaining(Date.now() - startedAt, fileFraction),
+          });
+        });
         if (rendered.pageImages.length > 0) {
           renderedDocs.push(rendered);
           totalPages += rendered.pageImages.length;
@@ -571,6 +649,7 @@ export function EditionLayoutEditor() {
       );
     } finally {
       setImporting(null);
+      setImportProgress(null);
       savedA4RangeRef.current = null;
       savedA4ContainerRef.current = null;
       if (embedPdfInputRef.current) embedPdfInputRef.current.value = "";
@@ -1047,6 +1126,29 @@ export function EditionLayoutEditor() {
           </Button>
         </div>
       </div>
+
+      {/* Barra de Progresso shadcn/ui com Tempo Médio Estimado */}
+      {importProgress && (
+        <Card className="animate-fade-in border-blue-200/90 bg-white p-3.5 shadow-sm print:hidden">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-xs font-semibold text-zinc-900">
+              <Loader2 className="h-3.5 w-3.5 animate-spin text-primary" />
+              <span>{importProgress.title}</span>
+            </div>
+            <div className="flex items-center gap-2">
+              <Badge variant="default" className="gap-1">
+                <Clock className="h-3 w-3" />
+                {importProgress.etaLabel}
+              </Badge>
+              <Badge variant="secondary">{importProgress.percent}%</Badge>
+            </div>
+          </div>
+          <Progress value={importProgress.percent} className="mt-2.5 h-2" />
+          <p className="mt-1.5 truncate text-[11px] text-muted-foreground">
+            {importProgress.detail}
+          </p>
+        </Card>
+      )}
 
       {/* Feedback rápido */}
       {statusMessage && (
@@ -2294,6 +2396,26 @@ export function EditionLayoutEditor() {
                 <ZoomIn className="h-3.5 w-3.5" />
               </button>
             </div>
+
+            {importProgress && (
+              <div className="w-full border-t border-zinc-100 pt-2">
+                <div className="flex items-center justify-between gap-2 text-[11px]">
+                  <span className="truncate font-medium text-zinc-700">
+                    {importProgress.title} — {importProgress.detail}
+                  </span>
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    <Badge variant="default" className="gap-1 py-0 text-[10px]">
+                      <Clock className="h-2.5 w-2.5" />
+                      {importProgress.etaLabel}
+                    </Badge>
+                    <Badge variant="secondary" className="py-0 text-[10px]">
+                      {importProgress.percent}%
+                    </Badge>
+                  </div>
+                </div>
+                <Progress value={importProgress.percent} className="mt-1.5 h-1.5" />
+              </div>
+            )}
           </div>
 
           <div className="overflow-x-auto print:overflow-visible">
