@@ -105,8 +105,31 @@
 /* Estilos do Diagramador de Edição (A4 & Impressão/PDF) */
 .gazette-content,
 .gazette-content p,
-.gazette-content li {
+.gazette-content li,
+.gazette-content span,
+.gazette-content strong,
+.gazette-content b,
+.gazette-content em,
+.gazette-content i,
+.gazette-content u {
   line-height: var(--gazette-line-height, 1.25) !important;
+}
+
+/* Impede que ordinais (1º, 2ª, nº) e sobrescritos do Word aumentem a altura de linhas isoladas */
+.gazette-content sup,
+.gazette-content sub {
+  line-height: 0 !important;
+  font-size: 0.72em;
+  position: relative;
+  vertical-align: baseline;
+}
+
+.gazette-content sup {
+  top: -0.35em;
+}
+
+.gazette-content sub {
+  bottom: -0.2em;
 }
 
 .gazette-content p {
@@ -209,6 +232,8 @@
   border-color: #18181b;
   border-width: var(--gazette-box-border, 1.5px);
   border-style: solid;
+  margin-top: var(--gazette-para-gap, 6px) !important;
+  margin-bottom: var(--gazette-para-gap, 6px) !important;
 }
 
 .gazette-content table.gazette-header-box {
