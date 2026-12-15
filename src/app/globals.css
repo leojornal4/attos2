@@ -159,7 +159,8 @@
   width: 100%;
   border-collapse: collapse;
   margin: 4px 0 6px;
-  font-size: 0.88em;
+  font-size: var(--gazette-tbl-font, 8pt);
+  line-height: var(--gazette-tbl-lh, 1.15);
 }
 
 .gazette-content thead {
@@ -174,8 +175,8 @@
 .gazette-content th,
 .gazette-content td {
   border: 1px solid #18181b;
-  padding: 4px 6px;
-  text-align: left;
+  padding: var(--gazette-tbl-py, 3px) var(--gazette-tbl-px, 5px);
+  text-align: var(--gazette-tbl-align, left);
   vertical-align: middle;
 }
 

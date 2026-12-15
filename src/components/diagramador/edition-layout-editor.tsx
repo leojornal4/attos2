@@ -1934,6 +1934,122 @@ export function EditionLayoutEditor() {
                 </div>
               </div>
 
+              {/* Estilo das Tabelas (Fonte, Alinhamento e Espaçamentos) */}
+              <div className="space-y-2.5 rounded-xl border border-zinc-200/80 bg-zinc-50/60 p-3">
+                <p className="text-[11px] font-semibold uppercase tracking-wider text-zinc-500">
+                  Tabelas (Texto &amp; Espaçamento)
+                </p>
+
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between text-[11px] text-zinc-600">
+                    <span>Tamanho da fonte</span>
+                    <span className="font-semibold text-zinc-800">
+                      {(doc.settings.tableFontSizePt ?? 8).toFixed(1)} pt
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={5.5}
+                    max={11}
+                    step={0.5}
+                    value={doc.settings.tableFontSizePt ?? 8}
+                    onChange={(e) =>
+                      updateSettings({ tableFontSizePt: Number(e.target.value) })
+                    }
+                    className="w-full accent-primary"
+                  />
+                </div>
+
+                <div className="grid grid-cols-3 gap-1.5">
+                  {(
+                    [
+                      { value: "left", label: "Esquerda", icon: AlignLeft },
+                      { value: "center", label: "Centro", icon: AlignCenter },
+                      { value: "right", label: "Direita", icon: AlignRight },
+                    ] as const
+                  ).map((opt) => {
+                    const Icon = opt.icon;
+                    const active = (doc.settings.tableTextAlign ?? "left") === opt.value;
+                    return (
+                      <button
+                        key={opt.value}
+                        type="button"
+                        onClick={() => updateSettings({ tableTextAlign: opt.value })}
+                        className={cn(
+                          "tactile-press flex items-center justify-center gap-1 rounded-lg border py-1.5 text-[10.5px] font-medium transition",
+                          active
+                            ? "border-primary bg-blue-50/80 text-primary"
+                            : "border-zinc-200 bg-white text-zinc-600 hover:bg-zinc-50"
+                        )}
+                      >
+                        <Icon className="h-3 w-3" />
+                        {opt.label}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between text-[11px] text-zinc-600">
+                    <span>Espaço vertical da célula</span>
+                    <span className="font-semibold text-zinc-800">
+                      {doc.settings.tableCellPaddingY ?? 3} px
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={1}
+                    max={10}
+                    step={0.5}
+                    value={doc.settings.tableCellPaddingY ?? 3}
+                    onChange={(e) =>
+                      updateSettings({ tableCellPaddingY: Number(e.target.value) })
+                    }
+                    className="w-full accent-primary"
+                  />
+                </div>
+
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between text-[11px] text-zinc-600">
+                    <span>Espaço lateral da célula</span>
+                    <span className="font-semibold text-zinc-800">
+                      {doc.settings.tableCellPaddingX ?? 5} px
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={2}
+                    max={12}
+                    step={1}
+                    value={doc.settings.tableCellPaddingX ?? 5}
+                    onChange={(e) =>
+                      updateSettings({ tableCellPaddingX: Number(e.target.value) })
+                    }
+                    className="w-full accent-primary"
+                  />
+                </div>
+
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between text-[11px] text-zinc-600">
+                    <span>Entrelinha nas tabelas</span>
+                    <span className="font-semibold text-zinc-800">
+                      {(doc.settings.tableLineHeight ?? 1.15).toFixed(2)}×
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={1.0}
+                    max={1.5}
+                    step={0.05}
+                    value={doc.settings.tableLineHeight ?? 1.15}
+                    onChange={(e) =>
+                      updateSettings({ tableLineHeight: Number(e.target.value) })
+                    }
+                    className="w-full accent-primary"
+                  />
+                </div>
+              </div>
+
               {/* Alinhamento */}
               <div className="space-y-1.5">
                 <label className="text-[11px] font-semibold uppercase tracking-wider text-zinc-500">

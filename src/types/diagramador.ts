@@ -33,6 +33,11 @@ export interface DiagramadorSettings {
   orderedListIndentPx: number;
   unorderedListIndentPx: number;
   listItemGapPx: number;
+  tableFontSizePt?: number;
+  tableCellPaddingY?: number;
+  tableCellPaddingX?: number;
+  tableLineHeight?: number;
+  tableTextAlign?: "left" | "center" | "right";
   includeCover: boolean;
   includeExpediente: boolean;
   includeBackCover: boolean;
@@ -100,6 +105,11 @@ export const DEFAULT_DIAGRAMADOR_SETTINGS: DiagramadorSettings = {
   orderedListIndentPx: 22,
   unorderedListIndentPx: 18,
   listItemGapPx: 3,
+  tableFontSizePt: 8,
+  tableCellPaddingY: 3,
+  tableCellPaddingX: 5,
+  tableLineHeight: 1.15,
+  tableTextAlign: "left",
   includeCover: true,
   includeExpediente: true,
   includeBackCover: false,
