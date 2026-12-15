@@ -1,13 +1,15 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import {
+  ChevronDown,
   ExternalLink,
   FileUp,
   Loader2,
   Lock,
   Pencil,
+  Search,
   Trash2,
   Upload,
   X,
@@ -29,7 +31,33 @@ import {
   type LocalEdition,
 } from "@/components/providers/editions-provider";
 import { processPdfFile, type PdfPageText } from "@/lib/pdf-processor";
-import { formatDate } from "@/lib/utils";
+import { cn, formatDate } from "@/lib/utils";
+
+const MONTHS_PT = [
+  "Janeiro",
+  "Fevereiro",
+  "Março",
+  "Abril",
+  "Maio",
+  "Junho",
+  "Julho",
+  "Agosto",
+  "Setembro",
+  "Outubro",
+  "Novembro",
+  "Dezembro",
+];
+
+function getYearMonthFromDate(dateString: string): {
+  year: number;
+  month: number;
+} {
+  const m = dateString.match(/^(\d{4})-(\d{2})/);
+  if (m) return { year: Number(m[1]), month: Number(m[2]) - 1 };
+  const d = new Date(dateString);
+  if (Number.isNaN(d.getTime())) return { year: 2026, month: 11 };
+  return { year: d.getFullYear(), month: d.getMonth() };
+}
 
 function toDateInputValue(dateString: string): string {
   const match = dateString.match(/^(\d{4}-\d{2}-\d{2})/);
@@ -66,6 +94,57 @@ export function AdminEditionsTable() {
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+
+  const [searchQuery, setSearchQuery] = useState("");
+  const [yearFilter, setYearFilter] = useState("all");
+  const [monthFilter, setMonthFilter] = useState("all");
+  const [collapsedGroups, setCollapsedGroups] = useState<
+    Record<string, boolean>
+  >({});
+
+  const availableYears = useMemo(() => {
+    const years = Array.from(
+      new Set(editions.map((e) => getYearMonthFromDate(e.publishedAt).year))
+    );
+    return years.sort((a, b) => b - a);
+  }, [editions]);
+
+  const groupedEditions = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    const filtered = editions
+      .filter((ed) => {
+        const { year, month } = getYearMonthFromDate(ed.publishedAt);
+        if (yearFilter !== "all" && String(year) !== yearFilter) return false;
+        if (monthFilter !== "all" && String(month) !== monthFilter) return false;
+        if (!q) return true;
+        return (
+          ed.editionNumber.toLowerCase().includes(q) ||
+          ed.title.toLowerCase().includes(q) ||
+          ed.organizationName.toLowerCase().includes(q)
+        );
+      })
+      .sort(
+        (a, b) =>
+          new Date(b.publishedAt).getTime() - new Date(a.publishedAt).getTime()
+      );
+
+    const map = new Map<string, { label: string; items: LocalEdition[] }>();
+    for (const ed of filtered) {
+      const { year, month } = getYearMonthFromDate(ed.publishedAt);
+      const key = `${year}-${String(month).padStart(2, "0")}`;
+      if (!map.has(key)) {
+        map.set(key, {
+          label: `${MONTHS_PT[month] ?? "Mês"} de ${year}`,
+          items: [],
+        });
+      }
+      map.get(key)!.items.push(ed);
+    }
+
+    return Array.from(map.entries())
+      .sort((a, b) => b[0].localeCompare(a[0]))
+      .map(([key, val]) => ({ key, ...val }));
+  }, [editions, searchQuery, yearFilter, monthFilter]);
 
   function openEditModal(edition: LocalEdition) {
     setActionError(null);
@@ -177,134 +256,223 @@ export function AdminEditionsTable() {
         </div>
       )}
 
-      <Card>
-        <CardContent className="p-0">
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>Edição</TableHead>
-                <TableHead>Órgão</TableHead>
-                <TableHead>Status</TableHead>
-                <TableHead>Data</TableHead>
-                <TableHead className="text-right">Ações</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {editions.length === 0 ? (
-                <TableRow>
-                  <TableCell
-                    colSpan={5}
-                    className="py-10 text-center text-xs text-muted-foreground"
-                  >
-                    Nenhuma edição cadastrada ainda.
-                  </TableCell>
-                </TableRow>
-              ) : (
-                editions.map((edition) => {
-                  const isConfirming = confirmDeleteId === edition.id;
-                  const isDeleting = deletingId === edition.id;
+      {/* Barra de busca + filtros de Ano e Mês */}
+      <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center">
+        <div className="relative flex-1">
+          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+          <Input
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder="Filtrar por número, título ou órgão..."
+            className="bg-white pl-9"
+          />
+        </div>
+        <div className="flex items-center gap-2">
+          <select
+            value={yearFilter}
+            onChange={(e) => setYearFilter(e.target.value)}
+            className="h-9 rounded-md border border-input bg-white px-3 text-xs font-medium text-foreground focus:border-primary focus:outline-none"
+          >
+            <option value="all">Todos os anos</option>
+            {availableYears.map((y) => (
+              <option key={y} value={String(y)}>
+                {y}
+              </option>
+            ))}
+          </select>
+          <select
+            value={monthFilter}
+            onChange={(e) => setMonthFilter(e.target.value)}
+            className="h-9 rounded-md border border-input bg-white px-3 text-xs font-medium text-foreground focus:border-primary focus:outline-none"
+          >
+            <option value="all">Todos os meses</option>
+            {MONTHS_PT.map((m, idx) => (
+              <option key={m} value={String(idx)}>
+                {m}
+              </option>
+            ))}
+          </select>
+        </div>
+      </div>
 
-                  return (
-                    <TableRow key={edition.id}>
-                      <TableCell>
-                        <div className="font-medium text-foreground">
-                          Nº {edition.editionNumber}
-                        </div>
-                        <div className="max-w-xs truncate text-xs text-muted-foreground">
-                          {edition.title}
-                        </div>
-                      </TableCell>
-                      <TableCell className="text-xs text-muted-foreground">
-                        {edition.organizationName}
-                      </TableCell>
-                      <TableCell>
-                        {edition.status === "published" ? (
-                          <Badge variant="success">Publicada</Badge>
-                        ) : (
-                          <Badge variant="secondary">
-                            <Lock className="h-3 w-3" />
-                            Rascunho
-                          </Badge>
-                        )}
-                      </TableCell>
-                      <TableCell className="text-xs text-muted-foreground">
-                        {formatDate(edition.publishedAt)}
-                      </TableCell>
-                      <TableCell className="text-right">
-                        {isConfirming ? (
-                          <div className="inline-flex items-center justify-end gap-1.5">
-                            <Button
-                              variant="destructive"
-                              size="sm"
-                              disabled={isDeleting}
-                              onClick={() => void handleConfirmDelete(edition.id)}
-                            >
-                              {isDeleting ? (
-                                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                              ) : (
-                                "Confirmar"
-                              )}
-                            </Button>
-                            <Button
-                              variant="ghost"
-                              size="sm"
-                              disabled={isDeleting}
-                              onClick={() => setConfirmDeleteId(null)}
-                            >
-                              Cancelar
-                            </Button>
-                          </div>
-                        ) : (
-                          <div className="inline-flex items-center justify-end gap-1">
-                            {edition.status === "published" ? (
-                              <Button variant="ghost" size="sm" asChild>
-                                <Link href={`/edicao/${edition.id}`}>
-                                  Abrir
-                                  <ExternalLink className="h-3 w-3" />
-                                </Link>
-                              </Button>
-                            ) : (
-                              <Button
-                                variant="outline"
-                                size="sm"
-                                onClick={() => publishEdition(edition.id)}
-                              >
-                                Publicar
-                              </Button>
-                            )}
+      {groupedEditions.length === 0 ? (
+        <Card>
+          <CardContent className="py-12 text-center text-xs text-muted-foreground">
+            Nenhuma edição encontrada para os filtros selecionados.
+          </CardContent>
+        </Card>
+      ) : (
+        <div className="space-y-3">
+          {groupedEditions.map((group, groupIdx) => {
+            const hasFilter = Boolean(
+              searchQuery.trim() || yearFilter !== "all" || monthFilter !== "all"
+            );
+            const isCollapsed =
+              !hasFilter &&
+              (group.key in collapsedGroups
+                ? collapsedGroups[group.key]
+                : groupIdx > 0);
 
-                            <Button
-                              variant="ghost"
-                              size="icon"
-                              className="h-8 w-8 text-muted-foreground hover:text-foreground"
-                              title="Editar edição"
-                              aria-label={`Editar edição ${edition.editionNumber}`}
-                              onClick={() => openEditModal(edition)}
-                            >
-                              <Pencil className="h-3.5 w-3.5" />
-                            </Button>
+            return (
+              <Card key={group.key} className="overflow-hidden">
+                <button
+                  type="button"
+                  onClick={() =>
+                    setCollapsedGroups((prev) => ({
+                      ...prev,
+                      [group.key]: !isCollapsed,
+                    }))
+                  }
+                  className={cn(
+                    "flex w-full items-center justify-between px-5 py-3 text-left transition-colors hover:bg-zinc-50/70",
+                    !isCollapsed && "border-b border-border/70"
+                  )}
+                >
+                  <div className="flex items-center gap-2.5">
+                    <span className="text-sm font-semibold text-foreground">
+                      {group.label}
+                    </span>
+                    <Badge variant="secondary">
+                      {group.items.length}{" "}
+                      {group.items.length === 1 ? "edição" : "edições"}
+                    </Badge>
+                  </div>
+                  <ChevronDown
+                    className={cn(
+                      "h-4 w-4 text-muted-foreground transition-transform",
+                      isCollapsed && "-rotate-90"
+                    )}
+                  />
+                </button>
 
-                            <Button
-                              variant="ghost"
-                              size="icon"
-                              className="h-8 w-8 text-muted-foreground hover:bg-red-50 hover:text-red-600"
-                              title="Excluir edição"
-                              aria-label={`Excluir edição ${edition.editionNumber}`}
-                              onClick={() => setConfirmDeleteId(edition.id)}
-                            >
-                              <Trash2 className="h-3.5 w-3.5" />
-                            </Button>
-                          </div>
-                        )}
-                      </TableCell>
-                    </TableRow>
-                  );
-                })
-              )}
-            </TableBody>
-          </Table>
-        </CardContent>
-      </Card>
+                {!isCollapsed && (
+                  <CardContent className="p-0">
+                    <Table>
+                      <TableHeader>
+                        <TableRow>
+                          <TableHead>Edição</TableHead>
+                          <TableHead>Órgão</TableHead>
+                          <TableHead>Status</TableHead>
+                          <TableHead>Data</TableHead>
+                          <TableHead className="text-right">Ações</TableHead>
+                        </TableRow>
+                      </TableHeader>
+                      <TableBody>
+                        {group.items.map((edition) => {
+                          const isConfirming = confirmDeleteId === edition.id;
+                          const isDeleting = deletingId === edition.id;
+
+                          return (
+                            <TableRow key={edition.id}>
+                              <TableCell>
+                                <div className="font-medium text-foreground">
+                                  Nº {edition.editionNumber}
+                                </div>
+                                <div className="max-w-xs truncate text-xs text-muted-foreground">
+                                  {edition.title}
+                                </div>
+                              </TableCell>
+                              <TableCell className="text-xs text-muted-foreground">
+                                {edition.organizationName}
+                              </TableCell>
+                              <TableCell>
+                                {edition.status === "published" ? (
+                                  <Badge variant="success">Publicada</Badge>
+                                ) : (
+                                  <Badge variant="secondary">
+                                    <Lock className="h-3 w-3" />
+                                    Rascunho
+                                  </Badge>
+                                )}
+                              </TableCell>
+                              <TableCell className="text-xs text-muted-foreground">
+                                {formatDate(edition.publishedAt)}
+                              </TableCell>
+                              <TableCell className="text-right">
+                                {isConfirming ? (
+                                  <div className="inline-flex items-center justify-end gap-1.5">
+                                    <Button
+                                      variant="destructive"
+                                      size="sm"
+                                      disabled={isDeleting}
+                                      onClick={() =>
+                                        void handleConfirmDelete(edition.id)
+                                      }
+                                    >
+                                      {isDeleting ? (
+                                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                      ) : (
+                                        "Confirmar"
+                                      )}
+                                    </Button>
+                                    <Button
+                                      variant="ghost"
+                                      size="sm"
+                                      disabled={isDeleting}
+                                      onClick={() => setConfirmDeleteId(null)}
+                                    >
+                                      Cancelar
+                                    </Button>
+                                  </div>
+                                ) : (
+                                  <div className="inline-flex items-center justify-end gap-1">
+                                    {edition.status === "published" ? (
+                                      <Button variant="ghost" size="sm" asChild>
+                                        <Link href={`/edicao/${edition.id}`}>
+                                          Abrir
+                                          <ExternalLink className="h-3 w-3" />
+                                        </Link>
+                                      </Button>
+                                    ) : (
+                                      <Button
+                                        variant="outline"
+                                        size="sm"
+                                        onClick={() =>
+                                          publishEdition(edition.id)
+                                        }
+                                      >
+                                        Publicar
+                                      </Button>
+                                    )}
+
+                                    <Button
+                                      variant="ghost"
+                                      size="icon"
+                                      className="h-8 w-8 text-muted-foreground hover:text-foreground"
+                                      title="Editar edição"
+                                      aria-label={`Editar edição ${edition.editionNumber}`}
+                                      onClick={() => openEditModal(edition)}
+                                    >
+                                      <Pencil className="h-3.5 w-3.5" />
+                                    </Button>
+
+                                    <Button
+                                      variant="ghost"
+                                      size="icon"
+                                      className="h-8 w-8 text-muted-foreground hover:bg-red-50 hover:text-red-600"
+                                      title="Excluir edição"
+                                      aria-label={`Excluir edição ${edition.editionNumber}`}
+                                      onClick={() =>
+                                        setConfirmDeleteId(edition.id)
+                                      }
+                                    >
+                                      <Trash2 className="h-3.5 w-3.5" />
+                                    </Button>
+                                  </div>
+                                )}
+                              </TableCell>
+                            </TableRow>
+                          );
+                        })}
+                      </TableBody>
+                    </Table>
+                  </CardContent>
+                )}
+              </Card>
+            );
+          })}
+        </div>
+      )}
 
       {/* Modal minimalista de edição */}
       {editing && (
