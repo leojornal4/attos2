@@ -51,8 +51,11 @@ const ACT_TITLE_LINE_REGEX =
 const BOLD_CLAUSE_REGEX =
   /^(Art\.\s*\d+[º°o]?\.?|Par[áa]grafo\s+[úu]nico\.?|§\s*\d+[º°o]?\.?|RESOLVE:|DECRETA:|CONSIDERANDO\b|DISP[ÕO]E\s+SOBRE)/i;
 
+const EMENTA_START_REGEX =
+  /^(DISP[ÕO]E\s+SOBRE|INSTITUI|ALTERA|AUTORIZA|CRIA|REVOGA|ESTABELECE|DENOMINA|CONCEDE|ABRE\s+CR[ÉE]DITO|DECLARA|REGULAMENTA|APROVA|NOMEIA|EXONERA|DESIGNA|TORNA\s+SEM\s+EFEITO)/i;
+
 /**
- * Formata automaticamente um HTML de ato oficial (negrito em títulos, Art., RESOLVE:, DECRETA:)
+ * Formata automaticamente um HTML de ato oficial (negrito em títulos, ementa/preâmbulo recuado, Art., RESOLVE:, DECRETA:)
  */
 export function smartFormatActHtml(rawHtml: string): string {
   if (typeof window === "undefined") return rawHtml;
@@ -62,9 +65,14 @@ export function smartFormatActHtml(rawHtml: string): string {
   if (!root) return rawHtml;
 
   const elements = Array.from(root.children);
+  let previousWasActTitle = false;
+
   for (const el of elements) {
     const tag = el.tagName.toLowerCase();
-    if (tag === "table") continue;
+    if (tag === "table") {
+      previousWasActTitle = false;
+      continue;
+    }
 
     const text = cleanGazetteLigatures((el.textContent || "").trim());
     if (!text) {
@@ -75,6 +83,7 @@ export function smartFormatActHtml(rawHtml: string): string {
     if (tag === "h1" || tag === "h2" || tag === "h3") {
       const p = doc.createElement("p");
       p.innerHTML = `<strong>${escapeHtml(text)}</strong>`;
+      previousWasActTitle = ACT_TITLE_LINE_REGEX.test(text);
       el.replaceWith(p);
       continue;
     }
@@ -82,8 +91,17 @@ export function smartFormatActHtml(rawHtml: string): string {
     if (tag === "p") {
       if (ACT_TITLE_LINE_REGEX.test(text)) {
         el.innerHTML = `<strong>${escapeHtml(text)}</strong>`;
+        previousWasActTitle = true;
         continue;
       }
+
+      if (previousWasActTitle && EMENTA_START_REGEX.test(text)) {
+        el.classList.add("gazette-ementa");
+        previousWasActTitle = false;
+        continue;
+      }
+
+      previousWasActTitle = false;
 
       if (/^(RESOLVE:|DECRETA:|PROMULGA:|SANCIONA:)$/i.test(text)) {
         el.innerHTML = `<strong>${escapeHtml(text.toUpperCase())}</strong>`;

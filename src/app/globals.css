@@ -110,6 +110,13 @@
   widows: 2;
 }
 
+.gazette-content p.gazette-ementa {
+  margin-left: var(--gazette-ementa-indent, 35%);
+  text-align: justify;
+  font-size: 0.94em;
+  line-height: 1.18;
+}
+
 .gazette-content strong,
 .gazette-content b {
   font-weight: 700;

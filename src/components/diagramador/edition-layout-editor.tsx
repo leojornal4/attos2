@@ -16,11 +16,14 @@ import {
   FileText,
   FileUp,
   ImagePlus,
+  IndentDecrease,
+  IndentIncrease,
   Italic,
   Layers,
   List,
   Loader2,
   Minus,
+  Pilcrow,
   Plus,
   RotateCcw,
   SlidersHorizontal,
@@ -57,9 +60,11 @@ type EditorTab = "estilo" | "blocos" | "capa";
 
 function RichBlockEditor({
   html,
+  ementaIndentPercent,
   onChange,
 }: {
   html: string;
+  ementaIndentPercent: number;
   onChange: (nextHtml: string) => void;
 }) {
   const editorRef = useRef<HTMLDivElement | null>(null);
@@ -72,13 +77,90 @@ function RichBlockEditor({
     }
   }, [html]);
 
+  function commitHtml() {
+    if (!editorRef.current) return;
+    const updated = editorRef.current.innerHTML;
+    lastExternalHtml.current = updated;
+    onChange(updated);
+  }
+
   function exec(command: string, value?: string) {
     document.execCommand(command, false, value);
-    if (editorRef.current) {
-      const updated = editorRef.current.innerHTML;
-      lastExternalHtml.current = updated;
-      onChange(updated);
+    commitHtml();
+  }
+
+  function getSelectedParagraphs(): HTMLElement[] {
+    const root = editorRef.current;
+    if (!root) return [];
+    const sel = window.getSelection();
+    if (!sel || sel.rangeCount === 0) return [];
+
+    const range = sel.getRangeAt(0);
+    if (!root.contains(range.commonAncestorContainer)) return [];
+
+    const blockTags = new Set(["P", "DIV", "H1", "H2", "H3", "BLOCKQUOTE", "LI"]);
+    const findBlock = (node: Node | null): HTMLElement | null => {
+      let curr: Node | null = node;
+      while (curr && curr !== root) {
+        if (curr instanceof HTMLElement && blockTags.has(curr.tagName)) {
+          return curr;
+        }
+        curr = curr.parentNode;
+      }
+      return null;
+    };
+
+    const startBlock = findBlock(range.startContainer);
+    const endBlock = findBlock(range.endContainer);
+
+    if (startBlock && endBlock && startBlock === endBlock) {
+      return [startBlock];
     }
+
+    const candidates = Array.from(root.querySelectorAll("p, div, h1, h2, h3, blockquote, li")).filter(
+      (el): el is HTMLElement => el instanceof HTMLElement && range.intersectsNode(el)
+    );
+    if (candidates.length > 0) return candidates;
+    return startBlock ? [startBlock] : [];
+  }
+
+  function togglePreamble() {
+    const paragraphs = getSelectedParagraphs();
+    if (paragraphs.length === 0) return;
+
+    const alreadyPreamble = paragraphs.every((p) => p.classList.contains("gazette-ementa"));
+    for (const p of paragraphs) {
+      if (alreadyPreamble) {
+        p.classList.remove("gazette-ementa");
+        p.style.marginLeft = "";
+      } else {
+        p.classList.add("gazette-ementa");
+        p.style.marginLeft = "";
+      }
+    }
+    commitHtml();
+  }
+
+  function adjustParagraphIndent(deltaPercent: number) {
+    const paragraphs = getSelectedParagraphs();
+    if (paragraphs.length === 0) return;
+
+    for (const p of paragraphs) {
+      const currentInline = parseFloat(p.style.marginLeft);
+      const base = Number.isFinite(currentInline)
+        ? currentInline
+        : p.classList.contains("gazette-ementa")
+        ? ementaIndentPercent
+        : 0;
+      const next = Math.max(0, Math.min(60, Math.round((base + deltaPercent) / 5) * 5));
+      if (next === 0) {
+        p.classList.remove("gazette-ementa");
+        p.style.marginLeft = "";
+      } else {
+        p.style.marginLeft = `${next}%`;
+      }
+    }
+    commitHtml();
   }
 
   return (
@@ -86,6 +168,7 @@ function RichBlockEditor({
       <div className="flex flex-wrap items-center gap-1 border-b border-zinc-200/80 bg-zinc-50/80 px-2 py-1.5">
         <button
           type="button"
+          onMouseDown={(e) => e.preventDefault()}
           onClick={() => exec("bold")}
           className="rounded-lg p-1.5 text-zinc-700 hover:bg-white hover:shadow-sm"
           title="Negrito"
@@ -94,6 +177,7 @@ function RichBlockEditor({
         </button>
         <button
           type="button"
+          onMouseDown={(e) => e.preventDefault()}
           onClick={() => exec("italic")}
           className="rounded-lg p-1.5 text-zinc-700 hover:bg-white hover:shadow-sm"
           title="Itálico"
@@ -102,23 +186,26 @@ function RichBlockEditor({
         </button>
         <button
           type="button"
+          onMouseDown={(e) => e.preventDefault()}
           onClick={() => exec("underline")}
           className="rounded-lg p-1.5 text-zinc-700 hover:bg-white hover:shadow-sm"
           title="Sublinhado"
         >
           <Underline className="h-3.5 w-3.5" />
         </button>
-        <span className="mx-1 h-4 w-px bg-zinc-200" />
+        <span className="mx-0.5 h-4 w-px bg-zinc-200" />
         <button
           type="button"
-          onClick={() => exec("justifyFull")}
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={() => exec("justifyLeft")}
           className="rounded-lg p-1.5 text-zinc-700 hover:bg-white hover:shadow-sm"
-          title="Justificar parágrafo"
+          title="Alinhar à esquerda"
         >
-          <AlignJustify className="h-3.5 w-3.5" />
+          <AlignLeft className="h-3.5 w-3.5" />
         </button>
         <button
           type="button"
+          onMouseDown={(e) => e.preventDefault()}
           onClick={() => exec("justifyCenter")}
           className="rounded-lg p-1.5 text-zinc-700 hover:bg-white hover:shadow-sm"
           title="Centralizar parágrafo"
@@ -127,22 +214,71 @@ function RichBlockEditor({
         </button>
         <button
           type="button"
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={() => exec("justifyRight")}
+          className="rounded-lg p-1.5 text-zinc-700 hover:bg-white hover:shadow-sm"
+          title="Alinhar à direita"
+        >
+          <AlignRight className="h-3.5 w-3.5" />
+        </button>
+        <button
+          type="button"
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={() => exec("justifyFull")}
+          className="rounded-lg p-1.5 text-zinc-700 hover:bg-white hover:shadow-sm"
+          title="Justificar parágrafo"
+        >
+          <AlignJustify className="h-3.5 w-3.5" />
+        </button>
+        <button
+          type="button"
+          onMouseDown={(e) => e.preventDefault()}
           onClick={() => exec("insertUnorderedList")}
           className="rounded-lg p-1.5 text-zinc-700 hover:bg-white hover:shadow-sm"
           title="Lista com marcadores"
         >
           <List className="h-3.5 w-3.5" />
         </button>
+        <span className="mx-0.5 h-4 w-px bg-zinc-200" />
+        <button
+          type="button"
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={togglePreamble}
+          className="inline-flex items-center gap-1 rounded-lg border border-blue-200 bg-blue-50/80 px-2 py-1 text-[11px] font-semibold text-blue-700 transition hover:bg-blue-100"
+          title="Aplicar/remover formato de Preâmbulo (Ementa recuada)"
+        >
+          <Pilcrow className="h-3 w-3" />
+          Preâmbulo
+        </button>
+        <button
+          type="button"
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={() => adjustParagraphIndent(-5)}
+          className="rounded-lg p-1.5 text-zinc-700 hover:bg-white hover:shadow-sm"
+          title="Diminuir recuo do parágrafo (-5%)"
+        >
+          <IndentDecrease className="h-3.5 w-3.5" />
+        </button>
+        <button
+          type="button"
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={() => adjustParagraphIndent(5)}
+          className="rounded-lg p-1.5 text-zinc-700 hover:bg-white hover:shadow-sm"
+          title="Aumentar recuo do parágrafo (+5%)"
+        >
+          <IndentIncrease className="h-3.5 w-3.5" />
+        </button>
       </div>
       <div
         ref={editorRef}
         contentEditable
         suppressContentEditableWarning
-        onInput={(e) => {
-          const updated = e.currentTarget.innerHTML;
-          lastExternalHtml.current = updated;
-          onChange(updated);
-        }}
+        style={
+          {
+            "--gazette-ementa-indent": `${ementaIndentPercent}%`,
+          } as React.CSSProperties
+        }
+        onInput={() => commitHtml()}
         dangerouslySetInnerHTML={{ __html: html }}
         className="gazette-content max-h-64 min-h-[150px] overflow-y-auto p-3 text-xs leading-relaxed text-zinc-800 outline-none focus:bg-blue-50/15"
       />
@@ -747,6 +883,29 @@ export function EditionLayoutEditor() {
                 />
               </div>
 
+              {/* Recuo do Preâmbulo / Ementa */}
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <label className="text-[11px] font-semibold uppercase tracking-wider text-zinc-500">
+                    Recuo do Preâmbulo (Ementa)
+                  </label>
+                  <span className="rounded-md bg-zinc-100 px-2 py-0.5 text-xs font-semibold text-zinc-800">
+                    {doc.settings.ementaIndentPercent ?? 35}%
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={15}
+                  max={55}
+                  step={5}
+                  value={doc.settings.ementaIndentPercent ?? 35}
+                  onChange={(e) =>
+                    updateSettings({ ementaIndentPercent: Number(e.target.value) })
+                  }
+                  className="w-full accent-primary"
+                />
+              </div>
+
               {/* Alinhamento */}
               <div className="space-y-1.5">
                 <label className="text-[11px] font-semibold uppercase tracking-wider text-zinc-500">
@@ -1018,6 +1177,7 @@ export function EditionLayoutEditor() {
                     <RichBlockEditor
                       key={selectedBlock.id}
                       html={selectedBlock.html}
+                      ementaIndentPercent={doc.settings.ementaIndentPercent ?? 35}
                       onChange={(nextHtml) =>
                         updateBlock(selectedBlock.id, { html: nextHtml })
                       }

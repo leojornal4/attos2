@@ -373,6 +373,7 @@ export function A4Preview({
               lineHeight: settings.lineHeight,
               textAlign: settings.textAlign,
               "--gazette-para-gap": `${settings.paragraphSpacingPx}px`,
+              "--gazette-ementa-indent": `${settings.ementaIndentPercent ?? 35}%`,
             } as CSSProperties
           }
         >

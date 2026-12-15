@@ -23,6 +23,7 @@ export interface DiagramadorSettings {
   marginMm: number;
   textAlign: DiagramadorAlignment;
   columnRule: boolean;
+  ementaIndentPercent: number;
   includeCover: boolean;
   includeExpediente: boolean;
   includeBackCover: boolean;
@@ -68,6 +69,7 @@ export const DEFAULT_DIAGRAMADOR_SETTINGS: DiagramadorSettings = {
   marginMm: 12,
   textAlign: "justify",
   columnRule: false,
+  ementaIndentPercent: 35,
   includeCover: true,
   includeExpediente: true,
   includeBackCover: false,
@@ -131,7 +133,7 @@ export function createDefaultDocument(): DiagramadorDocument {
         id: "blk-act-1",
         type: "act-content",
         html: `<p><strong>DECRETO Nº 5.012, DE 15 DE DEZEMBRO DE 2026.</strong></p>
-<p><em>Dispõe sobre a organização e publicação dos atos oficiais no Jornal Oficial do Município e dá outras providências.</em></p>
+<p class="gazette-ementa"><em>Dispõe sobre a organização e publicação dos atos oficiais no Jornal Oficial do Município e dá outras providências.</em></p>
 <p><strong>O PREFEITO MUNICIPAL DE ITAGUAÍ</strong>, no uso de suas atribuições legais conferidas pela Lei Orgânica do Município,</p>
 <p><strong>DECRETA:</strong></p>
 <p><strong>Art. 1º</strong> Fica instituído o fluxo digital simplificado de diagramação e publicação dos atos oficiais do Poder Executivo Municipal.</p>
