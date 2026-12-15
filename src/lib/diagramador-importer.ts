@@ -46,7 +46,11 @@ const ACT_CATEGORY_REGEX =
   /^(DECRETOS?|PORTARIAS?|LEIS?(?:\s+COMPLEMENTAR(?:ES)?)?|EDITA(?:L|IS)|LICITA[ÇC][ÕO]ES?|EXTRATOS?(?:\s+DE\s+CONTRATO|S?\s+DE\s+TERMO)?|AVISOS?(?:\s+DE\s+LICITA[ÇC][ÃA]O)?|RESOLU[ÇC][ÕO]ES?|ERRATAS?|CHAMAMENTO\s+P[ÚU]BLICO|TERMO\s+DE\s+RATIFICA[ÇC][ÃA]O|HOMOLOGA[ÇC][ÃA]O|ADJUDICA[ÇC][ÃA]O)$/i;
 
 const ACT_TITLE_LINE_REGEX =
-  /^((?:DECRETO|PORTARIA|LEI(?:\s+COMPLEMENTAR)?|EDITAL|RESOLU[ÇC][ÃA]O|INSTRU[ÇC][ÃA]O\s+NORMATIVA|EXTRATO\s+DE|AVISO\s+DE|TERMO\s+DE|ERRATA|CHAMAMENTO\s+P[ÚU]BLICO)\s+(?:N[º°o\.]?\s*)?[\d\.\-\/]+.*)/i;
+  /^((?:DECRETO|PORTARIA|LEI(?:\s+COMPLEMENTAR)?|EDITAL|PREG[ÃA]O(?:\s+ELETR[ÔO]NICO|\s+PRESENCIAL)?|CONCORR[ÊE]NCIA|DISPENSA|INEXIGIBILIDADE|RESOLU[ÇC][ÃA]O|INSTRU[ÇC][ÃA]O\s+NORMATIVA|EXTRATO\s+DE|AVISO\s+DE|TERMO\s+DE|ERRATA|CHAMAMENTO\s+P[ÚU]BLICO)\s+(?:N[º°o\.]?\s*)?[\d\.\-\/]*.*)/i;
+
+const SIGNATURE_START_REGEX = /^\(a\)\s*/i;
+const SIGNATURE_FOLLOWUP_REGEX =
+  /^(Matr[íi]cula\b|Prefeit[oa]\b|Vice-Prefeit[oa]\b|Secret[áa]ri[oa]\b|Procurador|Controlador|Diretor|Presidente\b|Coordenador|Autoridade\s+Competente|Subsecret[áa]ri[oa]\b|Ouvidor|Pregoeir[oa]\b)/i;
 
 const BOLD_CLAUSE_REGEX =
   /^(Art\.\s*\d+[º°o]?\.?|Par[áa]grafo\s+[úu]nico\.?|§\s*\d+[º°o]?\.?|RESOLVE:|DECRETA:|CONSIDERANDO\b|DISP[ÕO]E\s+SOBRE)/i;
@@ -486,8 +490,8 @@ export function splitLongActBlocks(blocks: DiagramadorBlock[]): DiagramadorBlock
   }
 
   const result: DiagramadorBlock[] = [];
-  const MAX_PARAS_PER_BLOCK = 9;
-  const MAX_CHARS_PER_BLOCK = 1350;
+  const MAX_PARAS_PER_BLOCK = 14;
+  const MAX_CHARS_PER_BLOCK = 2000;
 
   for (const block of mergedInput) {
     if (block.type !== "act-content" || !block.html.trim()) {
@@ -539,7 +543,8 @@ export function splitLongActBlocks(blocks: DiagramadorBlock[]): DiagramadorBlock
       chunkChars = 0;
     };
 
-    for (const el of elements) {
+    for (let elIdx = 0; elIdx < elements.length; elIdx++) {
+      const el = elements[elIdx];
       const tag = el.tagName.toLowerCase();
       const plainText = (el.textContent || "").replace(/\s+/g, " ").trim();
       const hasMedia = el.outerHTML.includes("<img") || tag === "table";
@@ -603,12 +608,42 @@ export function splitLongActBlocks(blocks: DiagramadorBlock[]): DiagramadorBlock
         continue;
       }
 
-      // Novo ato oficial (PORTARIA Nº..., DECRETO Nº..., LEI Nº...) começa um novo bloco unificado
+      // Novo ato oficial (PORTARIA Nº..., DECRETO Nº..., PREGÃO ELETRÔNICO...) começa um novo bloco unificado
       if (chunkHtml.length > 0 && ACT_TITLE_LINE_REGEX.test(plainText)) {
         flushChunk();
       }
 
-      // Só quebra no meio se o bloco já estiver grande o suficiente para arriscar estourar 1 coluna
+      // Se encontrou a assinatura "(a) ...", inclui a assinatura + cargo/matrícula seguintes e FECHA o bloco do ato!
+      if (SIGNATURE_START_REGEX.test(plainText)) {
+        chunkHtml.push(el.outerHTML);
+        chunkChars += plainText.length;
+
+        // Anexa até 2 linhas curtas imediatamente após a assinatura (Cargo e Matrícula)
+        let consumed = 0;
+        while (consumed < 2 && elIdx + 1 < elements.length) {
+          const nextEl = elements[elIdx + 1];
+          const nextTag = nextEl.tagName.toLowerCase();
+          if (nextTag === "table" || nextTag === "ul" || nextTag === "ol") break;
+          const nextText = (nextEl.textContent || "").replace(/\s+/g, " ").trim();
+          if (
+            nextText.length > 0 &&
+            nextText.length <= 95 &&
+            SIGNATURE_FOLLOWUP_REGEX.test(nextText)
+          ) {
+            chunkHtml.push(nextEl.outerHTML);
+            chunkChars += nextText.length;
+            elIdx++;
+            consumed++;
+          } else {
+            break;
+          }
+        }
+
+        flushChunk();
+        continue;
+      }
+
+      // Só quebra no meio se o bloco já estiver muito grande para arriscar estourar 1 coluna
       if (
         chunkHtml.length >= MAX_PARAS_PER_BLOCK ||
         (chunkHtml.length > 0 && chunkChars + plainText.length > MAX_CHARS_PER_BLOCK)
