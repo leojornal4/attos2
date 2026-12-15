@@ -1842,6 +1842,16 @@ export function EditionLayoutEditor() {
               <Save className="h-3.5 w-3.5" />
               Salvar
             </Button>
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => setProjectModalOpen("shortcuts")}
+              className="tactile-press h-8 rounded-xl text-xs text-zinc-600 hover:text-zinc-900"
+              title="Consultar todos os atalhos de teclado"
+            >
+              <Keyboard className="h-3.5 w-3.5" />
+              Atalhos
+            </Button>
           </div>
         </div>
 
