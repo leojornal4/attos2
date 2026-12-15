@@ -61,9 +61,11 @@ import {
 import {
   createProjectId,
   deleteDiagramadorProject,
+  getDefaultTemplate,
   getDiagramadorProject,
   getLastActiveProjectId,
   listDiagramadorProjects,
+  saveDefaultTemplate,
   saveDiagramadorProject,
   setLastActiveProjectId,
   type DiagramadorProject,
@@ -355,6 +357,7 @@ export function EditionLayoutEditor() {
   const [projectModalOpen, setProjectModalOpen] = useState<"list" | "new" | null>(null);
   const [newProjectNameInput, setNewProjectNameInput] = useState("");
   const [newProjectEditionInput, setNewProjectEditionInput] = useState("");
+  const [hasSavedTemplate, setHasSavedTemplate] = useState(false);
   const [storageReady, setStorageReady] = useState(false);
 
   const [activeTab, setActiveTab] = useState<EditorTab>("estilo");
@@ -416,8 +419,14 @@ export function EditionLayoutEditor() {
       })();
 
       try {
-        const list = await listDiagramadorProjects();
-        if (!cancelled) setProjectsList(list);
+        const [list, savedTpl] = await Promise.all([
+          listDiagramadorProjects(),
+          getDefaultTemplate(),
+        ]);
+        if (!cancelled) {
+          setProjectsList(list);
+          setHasSavedTemplate(Boolean(savedTpl));
+        }
 
         const lastId = getLastActiveProjectId();
         const targetId =
@@ -541,16 +550,52 @@ export function EditionLayoutEditor() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [doc, projectId, projectName, storageReady]);
 
+  async function handleSaveAsDefaultTemplate() {
+    try {
+      await saveDefaultTemplate({
+        savedAt: new Date().toISOString(),
+        metadata: {
+          ...doc.metadata,
+          customCoverMetaLine: "",
+        },
+        settings: { ...doc.settings },
+        expediente: { ...doc.expediente },
+      });
+      setHasSavedTemplate(true);
+      flashStatus(
+        "Capa Padrão, Página 2 (Expediente) e estilos salvos! Todos os novos projetos vão iniciar exatamente assim."
+      );
+    } catch {
+      flashStatus("Não foi possível salvar o modelo padrão.");
+    }
+  }
+
   async function handleStartNewProject() {
     // Salva o projeto atual antes de iniciar um novo
     await persistCurrentProject(true);
     const fresh = createDefaultDocument();
-    if (doc.metadata.crestDataUrl) {
-      fresh.metadata.crestDataUrl = doc.metadata.crestDataUrl;
-    }
+    const savedTpl = await getDefaultTemplate();
+
+    // Usa o Modelo Padrão salvo (ou herda a Capa + Pág. 2 + Estilo do projeto atual para nunca perder seu layout!)
+    const sourceMeta = savedTpl?.metadata ?? doc.metadata;
+    const sourceSettings = savedTpl?.settings ?? doc.settings;
+    const sourceExpediente = savedTpl?.expediente ?? doc.expediente;
+
     const edNum = newProjectEditionInput.trim() || fresh.metadata.editionNumber;
-    fresh.metadata.editionNumber = edNum;
     const finalName = newProjectNameInput.trim() || `Edição nº ${edNum}`;
+
+    const nextDoc: DiagramadorDocument = {
+      metadata: {
+        ...sourceMeta,
+        editionNumber: edNum,
+        editionType: "",
+        dateLabel: formatPortugueseFullDate(),
+        customCoverMetaLine: "",
+      },
+      settings: { ...sourceSettings },
+      expediente: { ...sourceExpediente },
+      blocks: fresh.blocks,
+    };
 
     const newId = createProjectId();
     const nowIso = new Date().toISOString();
@@ -560,8 +605,8 @@ export function EditionLayoutEditor() {
       editionNumber: edNum,
       createdAt: nowIso,
       updatedAt: nowIso,
-      blocksCount: fresh.blocks.length,
-      doc: fresh,
+      blocksCount: nextDoc.blocks.length,
+      doc: nextDoc,
     };
 
     await saveDiagramadorProject(newRecord);
@@ -569,15 +614,17 @@ export function EditionLayoutEditor() {
     setProjectId(newId);
     setProjectName(finalName);
     setProjectCreatedAt(nowIso);
-    setDoc(fresh);
-    setSelectedBlockId(fresh.blocks[0]?.id ?? null);
+    setDoc(nextDoc);
+    setSelectedBlockId(nextDoc.blocks[0]?.id ?? null);
     setLastSavedTime(formatTimeHHMM(nowIso));
     setSaveState("saved");
     setProjectModalOpen(null);
     setNewProjectNameInput("");
     setNewProjectEditionInput("");
     await refreshProjectsList();
-    flashStatus(`Novo projeto "${finalName}" iniciado e salvo.`);
+    flashStatus(
+      `Novo projeto "${finalName}" iniciado com sua Capa Padrão e Página 2!`
+    );
   }
 
   async function handleOpenProject(id: string) {
@@ -1517,6 +1564,14 @@ export function EditionLayoutEditor() {
                 <p className="text-xs text-muted-foreground">
                   Seu projeto atual será salvo automaticamente antes de iniciar o novo.
                 </p>
+                <div className="flex items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50/70 px-2.5 py-1.5 text-[11px] font-medium text-emerald-800">
+                  <Check className="h-3.5 w-3.5 shrink-0" />
+                  <span>
+                    {hasSavedTemplate
+                      ? "Iniciará com sua Capa Padrão, Página 2 e estilos salvos."
+                      : "Iniciará herdando a Capa, Página 2 e estilos atuais."}
+                  </span>
+                </div>
                 <div className="space-y-1">
                   <label className="text-xs font-medium text-zinc-700">
                     Nome do Projeto
@@ -2368,6 +2423,31 @@ export function EditionLayoutEditor() {
           {/* ABA 3: CAPA & EDIÇÃO */}
           {activeTab === "capa" && (
             <div className="animate-fade-in space-y-3 pt-1">
+              {/* Salvar Capa + Pág. 2 + Estilo como Modelo Padrão */}
+              <div className="space-y-2 rounded-xl border border-blue-200/80 bg-blue-50/50 p-3">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-semibold text-blue-950">
+                    Modelo Padrão (Capa + Pág. 2)
+                  </span>
+                  {hasSavedTemplate && (
+                    <Badge variant="success" className="py-0 text-[10px]">
+                      <Check className="h-2.5 w-2.5" />
+                      Salvo
+                    </Badge>
+                  )}
+                </div>
+                <p className="text-[11px] leading-snug text-blue-900/75">
+                  Salve a capa, o brasão, os tamanhos e o Expediente (Pág. 2) exatamente como estão para todos os próximos projetos.
+                </p>
+                <Button
+                  size="sm"
+                  onClick={() => void handleSaveAsDefaultTemplate()}
+                  className="tactile-press h-8 w-full rounded-lg text-xs"
+                >
+                  <Save className="h-3.5 w-3.5" />
+                  Salvar Capa e Pág. 2 como Padrão
+                </Button>
+              </div>
               <div className="space-y-2 rounded-xl border border-zinc-200/80 bg-zinc-50/60 p-3">
                 <label className="flex cursor-pointer items-center justify-between text-xs font-medium text-zinc-800">
                   <span>Incluir Capa Padrão (Pág. 1)</span>

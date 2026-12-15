@@ -1,11 +1,24 @@
 "use client";
 
-import type { DiagramadorDocument } from "@/types/diagramador";
+import type {
+  DiagramadorDocument,
+  DiagramadorMetadata,
+  DiagramadorSettings,
+  ExpedienteData,
+} from "@/types/diagramador";
 
 const DB_NAME = "attos2_diagramador_db";
 const DB_VERSION = 1;
 const STORE_NAME = "projects";
 const LAST_PROJECT_KEY = "attos2_diagramador_last_project_id";
+const DEFAULT_TEMPLATE_ID = "__attos2_default_template__";
+
+export interface DiagramadorDefaultTemplate {
+  savedAt: string;
+  metadata: DiagramadorMetadata;
+  settings: DiagramadorSettings;
+  expediente: ExpedienteData;
+}
 
 export interface DiagramadorProject {
   id: string;
@@ -96,6 +109,7 @@ export async function listDiagramadorProjects(): Promise<DiagramadorProjectSumma
       db.close();
       const rows = (req.result as DiagramadorProject[] | undefined) ?? [];
       const summaries = rows
+        .filter((p) => p.id !== DEFAULT_TEMPLATE_ID)
         .map((p) => ({
           id: p.id,
           name: p.name,
@@ -147,6 +161,52 @@ export function setLastActiveProjectId(id: string): void {
   } catch {
     // ignora
   }
+}
+
+export async function saveDefaultTemplate(
+  template: DiagramadorDefaultTemplate
+): Promise<void> {
+  const db = await openDb();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(STORE_NAME, "readwrite");
+    const store = tx.objectStore(STORE_NAME);
+    store.put({ id: DEFAULT_TEMPLATE_ID, ...template });
+    tx.oncomplete = () => {
+      db.close();
+      resolve();
+    };
+    tx.onerror = () => {
+      db.close();
+      reject(tx.error ?? new Error("Falha ao salvar modelo padrão."));
+    };
+  });
+}
+
+export async function getDefaultTemplate(): Promise<DiagramadorDefaultTemplate | null> {
+  const db = await openDb();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(STORE_NAME, "readonly");
+    const store = tx.objectStore(STORE_NAME);
+    const req = store.get(DEFAULT_TEMPLATE_ID);
+    req.onsuccess = () => {
+      db.close();
+      const raw = req.result as (DiagramadorDefaultTemplate & { id?: string }) | undefined;
+      if (!raw || !raw.metadata || !raw.settings || !raw.expediente) {
+        resolve(null);
+        return;
+      }
+      resolve({
+        savedAt: raw.savedAt,
+        metadata: raw.metadata,
+        settings: raw.settings,
+        expediente: raw.expediente,
+      });
+    };
+    req.onerror = () => {
+      db.close();
+      reject(req.error ?? new Error("Falha ao ler modelo padrão."));
+    };
+  });
 }
 
 export function createProjectId(): string {
