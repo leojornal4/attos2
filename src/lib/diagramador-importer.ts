@@ -448,16 +448,54 @@ function flattenFlowElements(container: Element): Element[] {
 }
 
 /**
- * Divide blocos `act-content` longos (inclusive listas grandes e divs aninhadas) em unidades
- * que fluem perfeitamente de Coluna 1 -> Coluna 2 -> Próxima Página A4 sem nunca cortar texto.
+ * Agrupa parágrafos consecutivos de um mesmo ato em UM único bloco editável (evitando vários "bloquinhos"
+ * de 1 linha), mas ainda divide atos gigantes (> 8 parágrafos ou > 1300 caracteres), tabelas grandes
+ * e listas longas para fluírem perfeitamente entre colunas e páginas A4 sem cortar texto.
  */
 export function splitLongActBlocks(blocks: DiagramadorBlock[]): DiagramadorBlock[] {
   if (typeof window === "undefined") return blocks;
   const parser = new DOMParser();
-  const result: DiagramadorBlock[] = [];
 
+  // Primeiro: une blocos consecutivos de texto simples (sem tabela/PDF/quebra manual/largura total)
+  // para reagrupar atos que estavam fragmentados em bloquinhos de 1 linha.
+  const mergedInput: DiagramadorBlock[] = [];
   for (const block of blocks) {
+    const isPlainTextBlock =
+      block.type === "act-content" &&
+      !block.spanAllColumns &&
+      !block.pageBreakBefore &&
+      !block.html.includes("gazette-pdf-embed") &&
+      !block.html.includes("<img") &&
+      !block.html.includes("<table");
+
+    const prev = mergedInput[mergedInput.length - 1];
+    const prevIsPlainText =
+      prev &&
+      prev.type === "act-content" &&
+      !prev.spanAllColumns &&
+      !prev.pageBreakBefore &&
+      !prev.html.includes("gazette-pdf-embed") &&
+      !prev.html.includes("<img") &&
+      !prev.html.includes("<table");
+
+    if (isPlainTextBlock && prevIsPlainText) {
+      prev.html = `${prev.html}\n${block.html}`;
+    } else {
+      mergedInput.push({ ...block });
+    }
+  }
+
+  const result: DiagramadorBlock[] = [];
+  const MAX_PARAS_PER_BLOCK = 9;
+  const MAX_CHARS_PER_BLOCK = 1350;
+
+  for (const block of mergedInput) {
     if (block.type !== "act-content" || !block.html.trim()) {
+      result.push(block);
+      continue;
+    }
+
+    if (block.html.includes("gazette-pdf-embed")) {
       result.push(block);
       continue;
     }
@@ -476,7 +514,10 @@ export function splitLongActBlocks(blocks: DiagramadorBlock[]): DiagramadorBlock
     }
 
     let partIndex = 0;
-    const pushPart = (html: string) => {
+    let chunkHtml: string[] = [];
+    let chunkChars = 0;
+
+    const pushRawBlock = (html: string) => {
       const hasMedia = html.includes("<img") || html.includes("<table");
       const plainText = html
         .replace(/<[^>]+>/g, "")
@@ -491,11 +532,25 @@ export function splitLongActBlocks(blocks: DiagramadorBlock[]): DiagramadorBlock
       partIndex++;
     };
 
+    const flushChunk = () => {
+      if (chunkHtml.length === 0) return;
+      pushRawBlock(chunkHtml.join("\n"));
+      chunkHtml = [];
+      chunkChars = 0;
+    };
+
     for (const el of elements) {
       const tag = el.tagName.toLowerCase();
+      const plainText = (el.textContent || "").replace(/\s+/g, " ").trim();
+      const hasMedia = el.outerHTML.includes("<img") || tag === "table";
 
-      // Divide tabelas grandes (> 6 linhas) em blocos menores preservando o cabeçalho para fluir entre colunas e páginas A4 sem deixar buracos
+      if (!hasMedia && plainText.length === 0) {
+        continue;
+      }
+
+      // Tabelas: mantém isoladas e divide tabelas grandes (> 6 linhas) preservando o cabeçalho
       if (tag === "table") {
+        flushChunk();
         const allRows = Array.from(el.querySelectorAll("tr"));
         if (allRows.length > 6) {
           const thead = el.querySelector("thead");
@@ -517,21 +572,24 @@ export function splitLongActBlocks(blocks: DiagramadorBlock[]): DiagramadorBlock
             const newTbody = doc.createElement("tbody");
             slice.forEach((row) => newTbody.appendChild(row.cloneNode(true)));
             tbl.appendChild(newTbody);
-            pushPart(tbl.outerHTML);
+            pushRawBlock(tbl.outerHTML);
           }
-          continue;
+        } else {
+          pushRawBlock(el.outerHTML);
         }
+        continue;
       }
 
-      // Divide listas longas (> 5 itens) preservando a numeração (<ol start="...">)
-      if ((tag === "ol" || tag === "ul") && el.children.length > 5) {
+      // Listas muito longas (> 6 itens): divide preservando numeração (<ol start="...">)
+      if ((tag === "ol" || tag === "ul") && el.children.length > 6) {
+        flushChunk();
         const items = Array.from(el.children);
         const initialStart =
           tag === "ol" ? Math.max(1, parseInt(el.getAttribute("start") || "1", 10) || 1) : 1;
         const inlineStyle = el.getAttribute("style");
 
-        for (let i = 0; i < items.length; i += 5) {
-          const slice = items.slice(i, i + 5);
+        for (let i = 0; i < items.length; i += 6) {
+          const slice = items.slice(i, i + 6);
           const listEl = doc.createElement(tag);
           if (tag === "ol" && initialStart + i > 1) {
             listEl.setAttribute("start", String(initialStart + i));
@@ -540,13 +598,29 @@ export function splitLongActBlocks(blocks: DiagramadorBlock[]): DiagramadorBlock
             listEl.setAttribute("style", inlineStyle);
           }
           slice.forEach((li) => listEl.appendChild(li.cloneNode(true)));
-          pushPart(listEl.outerHTML);
+          pushRawBlock(listEl.outerHTML);
         }
         continue;
       }
 
-      pushPart(el.outerHTML);
+      // Novo ato oficial (PORTARIA Nº..., DECRETO Nº..., LEI Nº...) começa um novo bloco unificado
+      if (chunkHtml.length > 0 && ACT_TITLE_LINE_REGEX.test(plainText)) {
+        flushChunk();
+      }
+
+      // Só quebra no meio se o bloco já estiver grande o suficiente para arriscar estourar 1 coluna
+      if (
+        chunkHtml.length >= MAX_PARAS_PER_BLOCK ||
+        (chunkHtml.length > 0 && chunkChars + plainText.length > MAX_CHARS_PER_BLOCK)
+      ) {
+        flushChunk();
+      }
+
+      chunkHtml.push(el.outerHTML);
+      chunkChars += plainText.length;
     }
+
+    flushChunk();
   }
 
   return result;
