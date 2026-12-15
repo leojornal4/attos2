@@ -16,6 +16,7 @@ import {
   Clock,
   Columns2,
   Columns3,
+  Combine,
   FileDown,
   FilePlus2,
   FileText,
@@ -1109,6 +1110,27 @@ export function EditionLayoutEditor() {
       next.splice(target, 0, item);
       return { ...prev, blocks: next };
     });
+  }
+
+  function mergeBlockWithNext(id: string) {
+    setDoc((prev) => {
+      const idx = prev.blocks.findIndex((b) => b.id === id);
+      if (idx < 0 || idx >= prev.blocks.length - 1) return prev;
+      const curr = prev.blocks[idx];
+      const next = prev.blocks[idx + 1];
+      if (curr.type !== "act-content" || next.type !== "act-content") {
+        flashStatus("Só é possível unir blocos de texto consecutivos.");
+        return prev;
+      }
+      const merged: DiagramadorBlock = {
+        ...curr,
+        html: `${curr.html}\n${next.html}`,
+      };
+      const updated = [...prev.blocks];
+      updated.splice(idx, 2, merged);
+      return { ...prev, blocks: updated };
+    });
+    flashStatus("Bloco unido com o parágrafo abaixo.");
   }
 
   function removeBlock(id: string) {
@@ -3492,6 +3514,18 @@ export function EditionLayoutEditor() {
                 <SeparatorHorizontal className="h-3 w-3" />
                 Nova Pág.
               </button>
+              {selectedBlock?.type === "act-content" && (
+                <button
+                  type="button"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => mergeBlockWithNext(selectedBlock.id)}
+                  className="inline-flex items-center gap-1 rounded-lg border border-zinc-200 bg-zinc-50 px-2 py-1 text-[11px] font-semibold text-zinc-700 transition hover:bg-zinc-100"
+                  title="Unir este bloco com o bloco de texto logo abaixo"
+                >
+                  <Combine className="h-3 w-3" />
+                  Unir
+                </button>
+              )}
               <button
                 type="button"
                 disabled={importing !== null}
