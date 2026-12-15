@@ -17,8 +17,10 @@ import {
   Columns2,
   Columns3,
   FileDown,
+  FilePlus2,
   FileText,
   FileUp,
+  FolderOpen,
   ImagePlus,
   IndentDecrease,
   IndentIncrease,
@@ -32,11 +34,13 @@ import {
   Plus,
   RectangleVertical,
   RotateCcw,
+  Save,
   Sparkles,
   Table2,
   Trash2,
   Underline,
   Wand2,
+  X,
   ZoomIn,
   ZoomOut,
 } from "lucide-react";
@@ -53,6 +57,17 @@ import {
   renderPdfPagesAsImages,
   splitLongActBlocks,
 } from "@/lib/diagramador-importer";
+import {
+  createProjectId,
+  deleteDiagramadorProject,
+  getDiagramadorProject,
+  getLastActiveProjectId,
+  listDiagramadorProjects,
+  saveDiagramadorProject,
+  setLastActiveProjectId,
+  type DiagramadorProject,
+  type DiagramadorProjectSummary,
+} from "@/lib/diagramador-storage";
 import {
   createDefaultDocument,
   formatPortugueseFullDate,
@@ -326,6 +341,19 @@ function RichBlockEditor({
 
 export function EditionLayoutEditor() {
   const [doc, setDoc] = useState<DiagramadorDocument>(() => createDefaultDocument());
+  const [projectId, setProjectId] = useState<string>(() => createProjectId());
+  const [projectName, setProjectName] = useState<string>("Edição nº 1.551");
+  const [projectCreatedAt, setProjectCreatedAt] = useState<string>(() =>
+    new Date().toISOString()
+  );
+  const [projectsList, setProjectsList] = useState<DiagramadorProjectSummary[]>([]);
+  const [saveState, setSaveState] = useState<"idle" | "saving" | "saved" | "error">("idle");
+  const [lastSavedTime, setLastSavedTime] = useState<string | null>(null);
+  const [projectModalOpen, setProjectModalOpen] = useState<"list" | "new" | null>(null);
+  const [newProjectNameInput, setNewProjectNameInput] = useState("");
+  const [newProjectEditionInput, setNewProjectEditionInput] = useState("");
+  const [storageReady, setStorageReady] = useState(false);
+
   const [activeTab, setActiveTab] = useState<EditorTab>("estilo");
   const [selectedBlockId, setSelectedBlockId] = useState<string | null>("blk-act-1");
   const [totalPagesCount, setTotalPagesCount] = useState<number>(3);
@@ -344,57 +372,265 @@ export function EditionLayoutEditor() {
   const savedA4ContainerRef = useRef<HTMLElement | null>(null);
   const embedAsNewBlockRef = useRef<boolean>(false);
 
-  // Carrega rascunho e brasão salvo
-  useEffect(() => {
+  function formatTimeHHMM(iso = new Date().toISOString()): string {
+    return new Intl.DateTimeFormat("pt-BR", {
+      hour: "2-digit",
+      minute: "2-digit",
+    }).format(new Date(iso));
+  }
+
+  function formatDateTimeShort(iso: string): string {
+    return new Intl.DateTimeFormat("pt-BR", {
+      day: "2-digit",
+      month: "2-digit",
+      year: "numeric",
+      hour: "2-digit",
+      minute: "2-digit",
+    }).format(new Date(iso));
+  }
+
+  async function refreshProjectsList() {
     try {
-      const savedDraft = localStorage.getItem(DRAFT_STORAGE_KEY);
-      const savedCrest = localStorage.getItem(CREST_STORAGE_KEY);
-      if (savedDraft) {
-        const parsed = JSON.parse(savedDraft) as DiagramadorDocument;
-        if (parsed?.metadata && parsed?.settings && Array.isArray(parsed?.blocks)) {
-          if (savedCrest && !parsed.metadata.crestDataUrl) {
-            parsed.metadata.crestDataUrl = savedCrest;
+      const list = await listDiagramadorProjects();
+      setProjectsList(list);
+    } catch {
+      // ignora
+    }
+  }
+
+  // Carrega último projeto salvo do IndexedDB (ou migra rascunho anterior do localStorage)
+  useEffect(() => {
+    let cancelled = false;
+
+    async function bootstrapStorage() {
+      const savedCrest = (() => {
+        try {
+          return localStorage.getItem(CREST_STORAGE_KEY);
+        } catch {
+          return null;
+        }
+      })();
+
+      try {
+        const list = await listDiagramadorProjects();
+        if (!cancelled) setProjectsList(list);
+
+        const lastId = getLastActiveProjectId();
+        const targetId =
+          (lastId && list.some((p) => p.id === lastId) ? lastId : list[0]?.id) ?? null;
+
+        if (targetId) {
+          const loaded = await getDiagramadorProject(targetId);
+          if (loaded && !cancelled) {
+            const normalizedDoc: DiagramadorDocument = {
+              ...loaded.doc,
+              metadata: {
+                ...loaded.doc.metadata,
+                crestDataUrl: loaded.doc.metadata.crestDataUrl || savedCrest || null,
+              },
+              blocks: splitLongActBlocks(loaded.doc.blocks),
+            };
+            setProjectId(loaded.id);
+            setProjectName(loaded.name);
+            setProjectCreatedAt(loaded.createdAt);
+            setDoc(normalizedDoc);
+            setSelectedBlockId(normalizedDoc.blocks[0]?.id ?? null);
+            setLastSavedTime(formatTimeHHMM(loaded.updatedAt));
+            setSaveState("saved");
+            setLastActiveProjectId(loaded.id);
+            setStorageReady(true);
+            return;
           }
-          parsed.blocks = splitLongActBlocks(parsed.blocks);
-          setDoc(parsed);
-          setSelectedBlockId(parsed.blocks[0]?.id ?? null);
+        }
+
+        // Migração automática do rascunho legado do localStorage para o primeiro projeto no IndexedDB
+        const legacyDraft = localStorage.getItem(DRAFT_STORAGE_KEY);
+        if (legacyDraft && !cancelled) {
+          const parsed = JSON.parse(legacyDraft) as DiagramadorDocument;
+          if (parsed?.metadata && parsed?.settings && Array.isArray(parsed?.blocks)) {
+            if (savedCrest && !parsed.metadata.crestDataUrl) {
+              parsed.metadata.crestDataUrl = savedCrest;
+            }
+            parsed.blocks = splitLongActBlocks(parsed.blocks);
+            const newId = createProjectId();
+            const nowIso = new Date().toISOString();
+            const initialName = `Edição nº ${parsed.metadata.editionNumber || "1.551"}`;
+            const migrated: DiagramadorProject = {
+              id: newId,
+              name: initialName,
+              editionNumber: parsed.metadata.editionNumber || "1.551",
+              createdAt: nowIso,
+              updatedAt: nowIso,
+              blocksCount: parsed.blocks.length,
+              doc: parsed,
+            };
+            await saveDiagramadorProject(migrated);
+            setLastActiveProjectId(newId);
+            setProjectId(newId);
+            setProjectName(initialName);
+            setProjectCreatedAt(nowIso);
+            setDoc(parsed);
+            setSelectedBlockId(parsed.blocks[0]?.id ?? null);
+            setLastSavedTime(formatTimeHHMM(nowIso));
+            setSaveState("saved");
+            await refreshProjectsList();
+            setStorageReady(true);
+            return;
+          }
+        }
+
+        if (savedCrest && !cancelled) {
+          setDoc((prev) => ({
+            ...prev,
+            metadata: { ...prev.metadata, crestDataUrl: savedCrest },
+          }));
+        }
+      } catch {
+        // fallback silencioso
+      } finally {
+        if (!cancelled) setStorageReady(true);
+      }
+    }
+
+    void bootstrapStorage();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  async function persistCurrentProject(silent = true) {
+    setSaveState("saving");
+    const nowIso = new Date().toISOString();
+    const record: DiagramadorProject = {
+      id: projectId,
+      name: projectName.trim() || `Edição nº ${doc.metadata.editionNumber || "Nova"}`,
+      editionNumber: doc.metadata.editionNumber || "",
+      createdAt: projectCreatedAt,
+      updatedAt: nowIso,
+      blocksCount: doc.blocks.length,
+      doc,
+    };
+    try {
+      await saveDiagramadorProject(record);
+      setLastActiveProjectId(projectId);
+      setLastSavedTime(formatTimeHHMM(nowIso));
+      setSaveState("saved");
+      await refreshProjectsList();
+      if (!silent) {
+        flashStatus(`Projeto "${record.name}" salvo com segurança.`);
+      }
+    } catch {
+      setSaveState("error");
+      if (!silent) {
+        flashStatus("Não foi possível salvar no armazenamento local do navegador.");
+      }
+    }
+  }
+
+  // Auto-save contínuo em IndexedDB (suporta PDFs grandes, queda de luz e logout)
+  useEffect(() => {
+    if (!storageReady) return;
+    const timer = window.setTimeout(() => {
+      void persistCurrentProject(true);
+    }, 850);
+    return () => window.clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [doc, projectId, projectName, storageReady]);
+
+  async function handleStartNewProject() {
+    // Salva o projeto atual antes de iniciar um novo
+    await persistCurrentProject(true);
+    const fresh = createDefaultDocument();
+    if (doc.metadata.crestDataUrl) {
+      fresh.metadata.crestDataUrl = doc.metadata.crestDataUrl;
+    }
+    const edNum = newProjectEditionInput.trim() || fresh.metadata.editionNumber;
+    fresh.metadata.editionNumber = edNum;
+    const finalName = newProjectNameInput.trim() || `Edição nº ${edNum}`;
+
+    const newId = createProjectId();
+    const nowIso = new Date().toISOString();
+    const newRecord: DiagramadorProject = {
+      id: newId,
+      name: finalName,
+      editionNumber: edNum,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+      blocksCount: fresh.blocks.length,
+      doc: fresh,
+    };
+
+    await saveDiagramadorProject(newRecord);
+    setLastActiveProjectId(newId);
+    setProjectId(newId);
+    setProjectName(finalName);
+    setProjectCreatedAt(nowIso);
+    setDoc(fresh);
+    setSelectedBlockId(fresh.blocks[0]?.id ?? null);
+    setLastSavedTime(formatTimeHHMM(nowIso));
+    setSaveState("saved");
+    setProjectModalOpen(null);
+    setNewProjectNameInput("");
+    setNewProjectEditionInput("");
+    await refreshProjectsList();
+    flashStatus(`Novo projeto "${finalName}" iniciado e salvo.`);
+  }
+
+  async function handleOpenProject(id: string) {
+    if (id === projectId) {
+      setProjectModalOpen(null);
+      return;
+    }
+    await persistCurrentProject(true);
+    const loaded = await getDiagramadorProject(id);
+    if (!loaded) return;
+    setProjectId(loaded.id);
+    setProjectName(loaded.name);
+    setProjectCreatedAt(loaded.createdAt);
+    setDoc({
+      ...loaded.doc,
+      blocks: splitLongActBlocks(loaded.doc.blocks),
+    });
+    setSelectedBlockId(loaded.doc.blocks[0]?.id ?? null);
+    setLastActiveProjectId(loaded.id);
+    setLastSavedTime(formatTimeHHMM(loaded.updatedAt));
+    setSaveState("saved");
+    setProjectModalOpen(null);
+    flashStatus(`Projeto "${loaded.name}" aberto.`);
+  }
+
+  async function handleDeleteProject(id: string) {
+    await deleteDiagramadorProject(id);
+    const remaining = await listDiagramadorProjects();
+    setProjectsList(remaining);
+
+    if (id === projectId) {
+      if (remaining.length > 0) {
+        const next = await getDiagramadorProject(remaining[0].id);
+        if (next) {
+          setProjectId(next.id);
+          setProjectName(next.name);
+          setProjectCreatedAt(next.createdAt);
+          setDoc(next.doc);
+          setLastActiveProjectId(next.id);
+          setLastSavedTime(formatTimeHHMM(next.updatedAt));
+          flashStatus(`Projeto excluído. Retomando "${next.name}".`);
           return;
         }
       }
-      if (savedCrest) {
-        setDoc((prev) => ({
-          ...prev,
-          metadata: { ...prev.metadata, crestDataUrl: savedCrest },
-        }));
-      }
-    } catch {
-      // ignora erro de storage
+      const fresh = createDefaultDocument();
+      const newId = createProjectId();
+      const nowIso = new Date().toISOString();
+      setProjectId(newId);
+      setProjectName(`Edição nº ${fresh.metadata.editionNumber}`);
+      setProjectCreatedAt(nowIso);
+      setDoc(fresh);
+      setLastActiveProjectId(newId);
+      flashStatus("Projeto excluído.");
+    } else {
+      flashStatus("Projeto excluído.");
     }
-  }, []);
-
-  // Auto-save silencioso do rascunho
-  useEffect(() => {
-    const timer = window.setTimeout(() => {
-      try {
-        // Evita salvar customCoverDataUrl gigante no rascunho se exceder cota
-        const lightweight: DiagramadorDocument = {
-          ...doc,
-          metadata: {
-            ...doc.metadata,
-            customCoverDataUrl:
-              doc.metadata.customCoverDataUrl &&
-              doc.metadata.customCoverDataUrl.length < 400_000
-                ? doc.metadata.customCoverDataUrl
-                : null,
-          },
-        };
-        localStorage.setItem(DRAFT_STORAGE_KEY, JSON.stringify(lightweight));
-      } catch {
-        // cota cheia
-      }
-    }, 500);
-    return () => window.clearTimeout(timer);
-  }, [doc]);
+  }
 
   function flashStatus(msg: string) {
     setStatusMessage(msg);
@@ -1060,18 +1296,73 @@ export function EditionLayoutEditor() {
         onChange={(e) => handleCrestUpload(e.target.files)}
       />
 
-      {/* Barra superior tátil (oculta na impressão) */}
-      <div className="flex flex-col gap-3 rounded-2xl border border-zinc-200/80 bg-white p-4 shadow-sm print:hidden lg:flex-row lg:items-center lg:justify-between">
-        <div>
-          <h2 className="text-base font-semibold tracking-tight text-zinc-900">
-            Diagramador de Edição
-          </h2>
-          <p className="text-xs text-zinc-500">
-            Importe Word (.docx) ou PDF, ajuste em 2 ou 3 colunas com Calibri e exporte pronto em A4.
-          </p>
+      {/* Barra superior tátil com Gerenciador de Projetos + Auto-Save (oculta na impressão) */}
+      <Card className="space-y-3 p-4 print:hidden">
+        <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+          <div className="flex flex-wrap items-center gap-2">
+            <Input
+              value={projectName}
+              onChange={(e) => setProjectName(e.target.value)}
+              aria-label="Nome do projeto"
+              className="h-8 w-52 text-xs font-semibold"
+              placeholder="Nome do projeto..."
+            />
+            {saveState === "saving" && (
+              <Badge variant="secondary" className="gap-1">
+                <Loader2 className="h-3 w-3 animate-spin" />
+                Salvando...
+              </Badge>
+            )}
+            {saveState === "saved" && lastSavedTime && (
+              <Badge variant="success" className="gap-1">
+                <Check className="h-3 w-3" />
+                Salvo às {lastSavedTime}
+              </Badge>
+            )}
+            {saveState === "error" && (
+              <Badge variant="destructive">Erro ao salvar</Badge>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5">
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                setNewProjectEditionInput(doc.metadata.editionNumber);
+                setNewProjectNameInput("");
+                setProjectModalOpen("new");
+              }}
+              className="tactile-press h-8 rounded-xl text-xs"
+            >
+              <FilePlus2 className="h-3.5 w-3.5 text-primary" />
+              Iniciar Projeto
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                void refreshProjectsList();
+                setProjectModalOpen("list");
+              }}
+              className="tactile-press h-8 rounded-xl text-xs"
+            >
+              <FolderOpen className="h-3.5 w-3.5 text-zinc-600" />
+              Meus Projetos ({projectsList.length})
+            </Button>
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => void persistCurrentProject(false)}
+              className="tactile-press h-8 rounded-xl text-xs"
+            >
+              <Save className="h-3.5 w-3.5" />
+              Salvar
+            </Button>
+          </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-zinc-100 pt-3">
           <div className="flex items-center rounded-xl border border-zinc-200 bg-zinc-50 p-0.5 text-[11px]">
             <button
               type="button"
@@ -1099,56 +1390,181 @@ export function EditionLayoutEditor() {
             </button>
           </div>
 
-          <Button
-            variant="outline"
-            size="sm"
-            disabled={importing !== null}
-            onClick={() => wordInputRef.current?.click()}
-            className="tactile-press rounded-xl"
-          >
-            {importing === "word" ? (
-              <Loader2 className="h-3.5 w-3.5 animate-spin" />
-            ) : (
-              <FileText className="h-3.5 w-3.5 text-blue-600" />
-            )}
-            Importar Word (.docx)
-          </Button>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={importing !== null}
+              onClick={() => wordInputRef.current?.click()}
+              className="tactile-press rounded-xl"
+            >
+              {importing === "word" ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <FileText className="h-3.5 w-3.5 text-blue-600" />
+              )}
+              Importar Word (.docx)
+            </Button>
 
-          <Button
-            variant="outline"
-            size="sm"
-            disabled={importing !== null}
-            onClick={() => pdfInputRef.current?.click()}
-            className="tactile-press rounded-xl"
-          >
-            {importing === "pdf" ? (
-              <Loader2 className="h-3.5 w-3.5 animate-spin" />
-            ) : (
-              <FileUp className="h-3.5 w-3.5 text-rose-600" />
-            )}
-            Importar PDF
-          </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={importing !== null}
+              onClick={() => pdfInputRef.current?.click()}
+              className="tactile-press rounded-xl"
+            >
+              {importing === "pdf" ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <FileUp className="h-3.5 w-3.5 text-rose-600" />
+              )}
+              Importar PDF
+            </Button>
 
-          <Button
-            variant="secondary"
-            size="sm"
-            onClick={handleSmartFormat}
-            className="tactile-press rounded-xl bg-blue-50 text-blue-700 hover:bg-blue-100"
-          >
-            <Wand2 className="h-3.5 w-3.5" />
-            Ajuste Inteligente
-          </Button>
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={handleSmartFormat}
+              className="tactile-press rounded-xl bg-blue-50 text-blue-700 hover:bg-blue-100"
+            >
+              <Wand2 className="h-3.5 w-3.5" />
+              Ajuste Inteligente
+            </Button>
 
-          <Button
-            size="sm"
-            onClick={handlePrintPdf}
-            className="tactile-press rounded-xl"
-          >
-            <FileDown className="h-3.5 w-3.5" />
-            Exportar PDF (A4)
-          </Button>
+            <Button
+              size="sm"
+              onClick={handlePrintPdf}
+              className="tactile-press rounded-xl"
+            >
+              <FileDown className="h-3.5 w-3.5" />
+              Exportar PDF (A4)
+            </Button>
+          </div>
         </div>
-      </div>
+      </Card>
+
+      {/* Modal Iniciar Novo Projeto / Meus Projetos Salvos */}
+      {projectModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-zinc-950/35 p-4 backdrop-blur-[2px] print:hidden">
+          <Card className="animate-scale-in w-full max-w-md space-y-4 p-5 shadow-2xl">
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-semibold text-zinc-900">
+                {projectModalOpen === "new"
+                  ? "Iniciar Novo Projeto"
+                  : "Projetos Salvos (Retomar Trabalho)"}
+              </h3>
+              <button
+                type="button"
+                onClick={() => setProjectModalOpen(null)}
+                className="rounded-lg p-1 text-zinc-400 hover:bg-zinc-100 hover:text-zinc-700"
+                aria-label="Fechar"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            {projectModalOpen === "new" ? (
+              <div className="space-y-3">
+                <p className="text-xs text-muted-foreground">
+                  Seu projeto atual será salvo automaticamente antes de iniciar o novo.
+                </p>
+                <div className="space-y-1">
+                  <label className="text-xs font-medium text-zinc-700">
+                    Nome do Projeto
+                  </label>
+                  <Input
+                    value={newProjectNameInput}
+                    onChange={(e) => setNewProjectNameInput(e.target.value)}
+                    placeholder="Ex.: Edição 1.552 - 16/12/2026"
+                    className="h-9 text-xs"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label className="text-xs font-medium text-zinc-700">
+                    Número da Edição
+                  </label>
+                  <Input
+                    value={newProjectEditionInput}
+                    onChange={(e) => setNewProjectEditionInput(e.target.value)}
+                    placeholder="Ex.: 1.552"
+                    className="h-9 text-xs"
+                  />
+                </div>
+                <div className="flex justify-end gap-2 pt-2">
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => setProjectModalOpen(null)}
+                  >
+                    Cancelar
+                  </Button>
+                  <Button size="sm" onClick={() => void handleStartNewProject()}>
+                    <FilePlus2 className="h-3.5 w-3.5" />
+                    Criar e Abrir
+                  </Button>
+                </div>
+              </div>
+            ) : (
+              <div className="space-y-2">
+                <p className="text-xs text-muted-foreground">
+                  Todos os projetos ficam salvos com segurança no disco do navegador (incluindo PDFs inseridos), mesmo se a luz cair ou você sair da conta.
+                </p>
+                {projectsList.length === 0 ? (
+                  <p className="rounded-xl border border-dashed border-zinc-200 p-4 text-center text-xs text-muted-foreground">
+                    Nenhum projeto salvo ainda.
+                  </p>
+                ) : (
+                  <div className="max-h-72 space-y-1.5 overflow-y-auto pr-1">
+                    {projectsList.map((proj) => {
+                      const isCurrent = proj.id === projectId;
+                      return (
+                        <div
+                          key={proj.id}
+                          className={cn(
+                            "flex items-center justify-between gap-2 rounded-xl border p-2.5 text-xs transition",
+                            isCurrent
+                              ? "border-primary bg-blue-50/60"
+                              : "border-zinc-200 bg-white hover:bg-zinc-50"
+                          )}
+                        >
+                          <button
+                            type="button"
+                            onClick={() => void handleOpenProject(proj.id)}
+                            className="min-w-0 flex-1 text-left"
+                          >
+                            <div className="flex items-center gap-1.5">
+                              <span className="truncate font-semibold text-zinc-900">
+                                {proj.name}
+                              </span>
+                              {isCurrent && (
+                                <Badge variant="default" className="py-0 text-[10px]">
+                                  Aberto
+                                </Badge>
+                              )}
+                            </div>
+                            <p className="mt-0.5 text-[11px] text-muted-foreground">
+                              Salvo em {formatDateTimeShort(proj.updatedAt)} ·{" "}
+                              {proj.blocksCount} blocos
+                            </p>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void handleDeleteProject(proj.id)}
+                            className="rounded-lg p-1.5 text-zinc-400 hover:bg-red-50 hover:text-red-600"
+                            title="Excluir projeto"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            )}
+          </Card>
+        </div>
+      )}
 
       {/* Barra de Progresso shadcn/ui com Tempo Médio Estimado */}
       {importProgress && (
