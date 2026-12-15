@@ -381,7 +381,31 @@ export function EditionLayoutEditor() {
   const crestInputRef = useRef<HTMLInputElement | null>(null);
   const savedA4RangeRef = useRef<Range | null>(null);
   const savedA4ContainerRef = useRef<HTMLElement | null>(null);
+  const lastLiveA4RangeRef = useRef<Range | null>(null);
+  const lastLiveA4ContainerRef = useRef<HTMLElement | null>(null);
   const embedAsNewBlockRef = useRef<boolean>(false);
+
+  // Memoriza a última seleção ativa dentro da folha A4 para que selects (ex.: Fonte) nunca percam a seleção ao abrir
+  useEffect(() => {
+    const onSelectionChange = () => {
+      const sel = window.getSelection();
+      if (!sel || sel.rangeCount === 0) return;
+      let node: Node | null = sel.anchorNode;
+      while (node) {
+        if (
+          node instanceof HTMLElement &&
+          node.hasAttribute("data-diagramador-block-id")
+        ) {
+          lastLiveA4ContainerRef.current = node;
+          lastLiveA4RangeRef.current = sel.getRangeAt(0).cloneRange();
+          return;
+        }
+        node = node.parentNode;
+      }
+    };
+    document.addEventListener("selectionchange", onSelectionChange);
+    return () => document.removeEventListener("selectionchange", onSelectionChange);
+  }, []);
 
   function formatTimeHHMM(iso = new Date().toISOString()): string {
     return new Intl.DateTimeFormat("pt-BR", {
@@ -1169,16 +1193,23 @@ export function EditionLayoutEditor() {
   // Comandos da barra direta sobre a folha A4 (funciona exatamente onde o cursor está!)
   function getActiveA4EditableContainer(): HTMLElement | null {
     const sel = window.getSelection();
-    if (!sel || sel.rangeCount === 0) return null;
-    let node: Node | null = sel.anchorNode;
-    while (node) {
-      if (
-        node instanceof HTMLElement &&
-        node.hasAttribute("data-diagramador-block-id")
-      ) {
-        return node;
+    if (sel && sel.rangeCount > 0) {
+      let node: Node | null = sel.anchorNode;
+      while (node) {
+        if (
+          node instanceof HTMLElement &&
+          node.hasAttribute("data-diagramador-block-id")
+        ) {
+          return node;
+        }
+        node = node.parentNode;
       }
-      node = node.parentNode;
+    }
+    if (
+      lastLiveA4ContainerRef.current &&
+      document.body.contains(lastLiveA4ContainerRef.current)
+    ) {
+      return lastLiveA4ContainerRef.current;
     }
     return null;
   }
@@ -1335,6 +1366,58 @@ export function EditionLayoutEditor() {
     }
   }
 
+  function adjustSelectionLineHeight(delta: number) {
+    const container = getActiveA4EditableContainer();
+    if (!container) return;
+
+    const cells = getA4SelectedTableCells(container);
+    if (cells.length > 0) {
+      for (const cell of cells) {
+        const current = parseFloat(
+          cell.style.getPropertyValue("--gazette-tbl-lh") || cell.style.lineHeight
+        );
+        const base = Number.isFinite(current) ? current : doc.settings.tableLineHeight ?? 1.15;
+        const next = Math.max(0.95, Math.min(2.0, Number((base + delta).toFixed(2))));
+        cell.style.setProperty("--gazette-tbl-lh", String(next));
+        cell.style.setProperty("line-height", String(next), "important");
+      }
+      syncActiveA4Container(container);
+      return;
+    }
+
+    const paragraphs = getA4SelectedParagraphs(container);
+    if (paragraphs.length > 0) {
+      for (const p of paragraphs) {
+        const current = parseFloat(
+          p.style.getPropertyValue("--gazette-line-height") || p.style.lineHeight
+        );
+        const base = Number.isFinite(current) ? current : doc.settings.lineHeight;
+        const next = Math.max(0.95, Math.min(2.0, Number((base + delta).toFixed(2))));
+        p.style.setProperty("--gazette-line-height", String(next));
+        p.style.setProperty("line-height", String(next), "important");
+      }
+      syncActiveA4Container(container);
+    }
+  }
+
+  function adjustSelectionParaGap(deltaPx: number) {
+    const container = getActiveA4EditableContainer();
+    if (!container) return;
+    const paragraphs = getA4SelectedParagraphs(container);
+    if (paragraphs.length === 0) return;
+
+    for (const p of paragraphs) {
+      const current = parseFloat(
+        p.style.getPropertyValue("--gazette-para-gap") || p.style.marginBottom
+      );
+      const base = Number.isFinite(current) ? current : doc.settings.paragraphSpacingPx;
+      const next = Math.max(0, Math.min(20, Math.round(base + deltaPx)));
+      p.style.setProperty("--gazette-para-gap", `${next}px`);
+      p.style.setProperty("margin-bottom", `${next}px`, "important");
+    }
+    syncActiveA4Container(container);
+  }
+
   function applyLineHeightToSelection(val: string) {
     const container = getActiveA4EditableContainer();
     if (!container) return;
@@ -1446,9 +1529,19 @@ export function EditionLayoutEditor() {
 
   function getA4SelectedParagraphs(container: HTMLElement): HTMLElement[] {
     const sel = window.getSelection();
-    if (!sel || sel.rangeCount === 0) return [];
-    const range = sel.getRangeAt(0);
-    if (!container.contains(range.commonAncestorContainer)) return [];
+    let range: Range | null =
+      sel && sel.rangeCount > 0 && container.contains(sel.getRangeAt(0).commonAncestorContainer)
+        ? sel.getRangeAt(0)
+        : null;
+
+    if (
+      !range &&
+      lastLiveA4RangeRef.current &&
+      container.contains(lastLiveA4RangeRef.current.commonAncestorContainer)
+    ) {
+      range = lastLiveA4RangeRef.current;
+    }
+    if (!range) return [];
 
     const blockTags = new Set(["P", "DIV", "H1", "H2", "H3", "BLOCKQUOTE", "LI"]);
     const findBlock = (node: Node | null): HTMLElement | null => {
@@ -3541,8 +3634,55 @@ export function EditionLayoutEditor() {
               >
                 A+
               </button>
+              <div
+                className="inline-flex items-center rounded-lg border border-zinc-200 bg-zinc-50 p-0.5 text-[10.5px] font-semibold text-zinc-700"
+                title="Ajustar entrelinha somente do trecho selecionado"
+              >
+                <button
+                  type="button"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => adjustSelectionLineHeight(-0.05)}
+                  className="rounded px-1.5 py-0.5 hover:bg-white"
+                  title="Diminuir entrelinha da seleção (-0.05×)"
+                >
+                  ↕-
+                </button>
+                <span className="px-1 text-[10px] font-medium text-zinc-500">Linha</span>
+                <button
+                  type="button"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => adjustSelectionLineHeight(0.05)}
+                  className="rounded px-1.5 py-0.5 hover:bg-white"
+                  title="Aumentar entrelinha da seleção (+0.05×)"
+                >
+                  ↕+
+                </button>
+              </div>
+              <div
+                className="inline-flex items-center rounded-lg border border-zinc-200 bg-zinc-50 p-0.5 text-[10.5px] font-semibold text-zinc-700"
+                title="Ajustar espaço entre parágrafos somente da seleção"
+              >
+                <button
+                  type="button"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => adjustSelectionParaGap(-1)}
+                  className="rounded px-1.5 py-0.5 hover:bg-white"
+                  title="Diminuir espaço entre parágrafos da seleção (-1px)"
+                >
+                  ¶-
+                </button>
+                <button
+                  type="button"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => adjustSelectionParaGap(1)}
+                  className="rounded px-1.5 py-0.5 hover:bg-white"
+                  title="Aumentar espaço entre parágrafos da seleção (+1px)"
+                >
+                  ¶+
+                </button>
+              </div>
               <select
-                aria-label="Entrelinha da seleção"
+                aria-label="Entrelinha exata da seleção"
                 defaultValue=""
                 onChange={(e) => {
                   const val = e.target.value;
@@ -3550,7 +3690,7 @@ export function EditionLayoutEditor() {
                   e.target.value = "";
                 }}
                 className="h-7 rounded-lg border border-zinc-200 bg-zinc-50 px-1.5 text-[11px] font-medium text-zinc-700 outline-none hover:bg-white"
-                title="Ajustar entrelinha somente do texto selecionado"
+                title="Escolher valor exato de entrelinha para a seleção"
               >
                 <option value="" disabled>
                   Entrelinha
