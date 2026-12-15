@@ -749,6 +749,7 @@ export function A4Preview({
     fontSize: `${settings.fontSizePt}pt`,
     lineHeight: settings.lineHeight,
     textAlign: settings.textAlign,
+    "--gazette-line-height": `${settings.lineHeight}`,
     "--gazette-para-gap": `${settings.paragraphSpacingPx}px`,
     "--gazette-ementa-indent": `${settings.ementaIndentPercent ?? 35}%`,
     "--gazette-ol-indent": `${settings.orderedListIndentPx ?? 22}px`,

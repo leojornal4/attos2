@@ -103,9 +103,17 @@
 }
 
 /* Estilos do Diagramador de Edição (A4 & Impressão/PDF) */
+.gazette-content,
+.gazette-content p,
+.gazette-content li {
+  line-height: var(--gazette-line-height, 1.25) !important;
+}
+
 .gazette-content p {
-  margin-top: 0;
-  margin-bottom: var(--gazette-para-gap, 6px);
+  margin-top: 0 !important;
+  margin-bottom: var(--gazette-para-gap, 6px) !important;
+  padding-top: 0 !important;
+  padding-bottom: 0 !important;
   orphans: 2;
   widows: 2;
 }
@@ -114,7 +122,7 @@
   margin-left: var(--gazette-ementa-indent, 35%);
   text-align: justify;
   font-size: 0.94em;
-  line-height: 1.18;
+  line-height: var(--gazette-line-height, 1.25) !important;
 }
 
 .gazette-content strong,
@@ -180,9 +188,16 @@
   vertical-align: middle;
 }
 
+.gazette-content table,
+.gazette-content table p,
+.gazette-content th,
+.gazette-content td {
+  line-height: var(--gazette-tbl-lh, 1.15) !important;
+}
+
 .gazette-content td p:last-child,
 .gazette-content th p:last-child {
-  margin-bottom: 0;
+  margin-bottom: 0 !important;
 }
 
 .gazette-content th {
