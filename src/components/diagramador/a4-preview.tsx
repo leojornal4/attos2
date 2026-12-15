@@ -741,36 +741,7 @@ export function A4Preview({
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [
-    blocks,
-    settings.columns,
-    settings.columnGapMm,
-    settings.fontFamily,
-    settings.fontSizePt,
-    settings.lineHeight,
-    settings.paragraphSpacingPx,
-    settings.ementaIndentPercent,
-    settings.orderedListIndentPx,
-    settings.unorderedListIndentPx,
-    settings.listItemGapPx,
-    settings.tableFontSizePt,
-    settings.tableCellPaddingY,
-    settings.tableCellPaddingX,
-    settings.tableLineHeight,
-    settings.tableTextAlign,
-    settings.boxFontFamily,
-    settings.boxFontSizePt,
-    settings.boxTextAlign,
-    settings.boxBorderPx,
-    settings.boxBgColor,
-    settings.marginMm,
-    settings.marginHorizontalMm,
-    settings.marginVerticalMm,
-    settings.includeCover,
-    settings.includeExpediente,
-    settings.includeBackCover,
-    onPageCountChange,
-  ]);
+  }, [blocks, settings, onPageCountChange]);
 
   const boxFontStack =
     settings.boxFontFamily && settings.boxFontFamily !== "inherit"
