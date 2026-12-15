@@ -71,11 +71,13 @@ import {
 } from "@/lib/diagramador-storage";
 import {
   createDefaultDocument,
+  DEFAULT_EXPEDIENTE,
   formatPortugueseFullDate,
   type DiagramadorAlignment,
   type DiagramadorBlock,
   type DiagramadorDocument,
   type DiagramadorFontFamily,
+  type ExpedienteData,
 } from "@/types/diagramador";
 import { cn } from "@/lib/utils";
 
@@ -651,6 +653,13 @@ export function EditionLayoutEditor() {
     setDoc((prev) => ({
       ...prev,
       metadata: { ...prev.metadata, ...patch },
+    }));
+  }
+
+  function updateExpediente(patch: Partial<ExpedienteData>) {
+    setDoc((prev) => ({
+      ...prev,
+      expediente: { ...prev.expediente, ...patch },
     }));
   }
 
@@ -2605,13 +2614,27 @@ export function EditionLayoutEditor() {
                   </span>
                 </button>
                 {showExpedienteFields && (
-                  <div className="mt-3 space-y-2 border-t border-zinc-200 pt-3">
+                  <div className="mt-3 space-y-2.5 border-t border-zinc-200 pt-3">
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => {
+                        setDoc((prev) => ({
+                          ...prev,
+                          expediente: { ...DEFAULT_EXPEDIENTE },
+                        }));
+                        flashStatus("Expediente completo oficial de Itaguaí carregado.");
+                      }}
+                      className="h-7 w-full rounded-lg text-[11px]"
+                    >
+                      Carregar Expediente Completo de Itaguaí
+                    </Button>
                     {(
                       [
-                        { key: "executivo", label: "Poder Executivo" },
-                        { key: "legislativo", label: "Poder Legislativo" },
-                        { key: "expediente", label: "Expediente" },
-                        { key: "ouvidoria", label: "Ouvidoria" },
+                        { key: "executivo", label: "Poder Executivo Municipal", rows: 8 },
+                        { key: "legislativo", label: "Poder Legislativo Municipal", rows: 6 },
+                        { key: "ouvidoria", label: "Ouvidoria", rows: 3 },
+                        { key: "expediente", label: "Expediente", rows: 5 },
                       ] as const
                     ).map((field) => (
                       <div key={field.key} className="space-y-1">
@@ -2619,16 +2642,10 @@ export function EditionLayoutEditor() {
                           {field.label}
                         </label>
                         <textarea
-                          rows={3}
+                          rows={field.rows}
                           value={doc.expediente[field.key]}
                           onChange={(e) =>
-                            setDoc((prev) => ({
-                              ...prev,
-                              expediente: {
-                                ...prev.expediente,
-                                [field.key]: e.target.value,
-                              },
-                            }))
+                            updateExpediente({ [field.key]: e.target.value })
                           }
                           className="w-full rounded-lg border border-zinc-200 bg-white p-2 text-xs text-zinc-800 outline-none focus:border-primary"
                         />
@@ -2896,6 +2913,7 @@ export function EditionLayoutEditor() {
               onSelectBlock={(id) => setSelectedBlockId(id)}
               onUpdateBlock={updateBlock}
               onUpdateMetadata={updateMetadata}
+              onUpdateExpediente={updateExpediente}
               onPageCountChange={setTotalPagesCount}
             />
           </div>

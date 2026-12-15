@@ -5,6 +5,7 @@ import type {
   DiagramadorBlock,
   DiagramadorDocument,
   DiagramadorMetadata,
+  ExpedienteData,
 } from "@/types/diagramador";
 
 interface A4PreviewProps {
@@ -14,6 +15,7 @@ interface A4PreviewProps {
   onSelectBlock: (id: string) => void;
   onUpdateBlock: (id: string, patch: Partial<DiagramadorBlock>) => void;
   onUpdateMetadata: (patch: Partial<DiagramadorMetadata>) => void;
+  onUpdateExpediente: (patch: Partial<ExpedienteData>) => void;
   onPageCountChange?: (totalPages: number) => void;
 }
 
@@ -285,6 +287,7 @@ export function A4Preview({
   onSelectBlock,
   onUpdateBlock,
   onUpdateMetadata,
+  onUpdateExpediente,
   onPageCountChange,
 }: A4PreviewProps) {
   const { metadata, settings, expediente, blocks } = doc;
@@ -649,8 +652,8 @@ export function A4Preview({
           <RunningHeader doc={doc} fontStack={fontStack} />
 
           {/* Cabeçalho JORNAL [BRASÃO] OFICIAL */}
-          <div className="my-5 flex items-center justify-center gap-5 border-b-2 border-black pb-4">
-            <span className="text-[32pt] font-black tracking-tight text-black">
+          <div className="my-2.5 flex items-center justify-center gap-4 border-b-2 border-black pb-2.5">
+            <span className="text-[28pt] font-black tracking-tight text-black">
               JORNAL
             </span>
             {metadata.crestDataUrl ? (
@@ -658,51 +661,93 @@ export function A4Preview({
               <img
                 src={metadata.crestDataUrl}
                 alt="Brasão"
-                className="h-16 w-16 object-contain"
+                className="h-14 w-14 object-contain"
               />
             ) : (
-              <DefaultCrestSvg size={64} light={false} />
+              <DefaultCrestSvg size={56} light={false} />
             )}
-            <span className="text-[32pt] font-black tracking-tight text-black">
+            <span className="text-[28pt] font-black tracking-tight text-black">
               OFICIAL
             </span>
           </div>
 
-          <div className="grid flex-1 grid-cols-2 gap-6 text-[9.5pt] leading-relaxed">
-            <div className="space-y-5">
-              <div>
-                <h2 className="mb-1.5 border border-black px-2 py-1 text-center text-[9.5pt] font-bold uppercase">
-                  PODER EXECUTIVO MUNICIPAL
-                </h2>
-                <div className="whitespace-pre-line text-black/90">
-                  {expediente.executivo}
-                </div>
-              </div>
-              <div>
-                <h2 className="mb-1.5 border border-black px-2 py-1 text-center text-[9.5pt] font-bold uppercase">
-                  PODER LEGISLATIVO MUNICIPAL
-                </h2>
-                <div className="whitespace-pre-line text-black/90">
-                  {expediente.legislativo}
-                </div>
+          <div className="grid flex-1 grid-cols-2 gap-4 overflow-hidden text-[7.5pt] leading-[1.18]">
+            {/* Coluna Esquerda: Poder Executivo Municipal (editável direto na página!) */}
+            <div className="flex flex-col">
+              <h2 className="mb-1.5 border border-black px-2 py-0.5 text-center text-[8.5pt] font-bold uppercase">
+                PODER EXECUTIVO MUNICIPAL
+              </h2>
+              <div
+                contentEditable
+                suppressContentEditableWarning
+                onBlur={(e) =>
+                  onUpdateExpediente({
+                    executivo: e.currentTarget.innerText.trim(),
+                  })
+                }
+                className="flex-1 cursor-text whitespace-pre-line rounded p-1 text-center text-black/95 outline-none transition hover:bg-blue-50/40 focus:bg-blue-50/50 focus:ring-1 focus:ring-primary/50 print:hover:bg-transparent"
+                title="Clique para editar o Poder Executivo diretamente"
+              >
+                {expediente.executivo}
               </div>
             </div>
 
-            <div className="space-y-5">
+            {/* Coluna Direita: Poder Legislativo + Ouvidoria + Expediente */}
+            <div className="flex flex-col gap-3">
               <div>
-                <h2 className="mb-1.5 border border-black px-2 py-1 text-center text-[9.5pt] font-bold uppercase">
-                  EXPEDIENTE
+                <h2 className="mb-1.5 border border-black px-2 py-0.5 text-center text-[8.5pt] font-bold uppercase">
+                  PODER LEGISLATIVO MUNICIPAL
                 </h2>
-                <div className="whitespace-pre-line text-black/90">
-                  {expediente.expediente}
+                <div
+                  contentEditable
+                  suppressContentEditableWarning
+                  onBlur={(e) =>
+                    onUpdateExpediente({
+                      legislativo: e.currentTarget.innerText.trim(),
+                    })
+                  }
+                  className="cursor-text whitespace-pre-line rounded p-1 text-center text-black/95 outline-none transition hover:bg-blue-50/40 focus:bg-blue-50/50 focus:ring-1 focus:ring-primary/50 print:hover:bg-transparent"
+                  title="Clique para editar o Poder Legislativo diretamente"
+                >
+                  {expediente.legislativo}
                 </div>
               </div>
+
               <div>
-                <h2 className="mb-1.5 border border-black px-2 py-1 text-center text-[9.5pt] font-bold uppercase">
+                <h2 className="mb-1.5 border border-black px-2 py-0.5 text-center text-[8.5pt] font-bold uppercase">
                   OUVIDORIA
                 </h2>
-                <div className="whitespace-pre-line text-black/90">
+                <div
+                  contentEditable
+                  suppressContentEditableWarning
+                  onBlur={(e) =>
+                    onUpdateExpediente({
+                      ouvidoria: e.currentTarget.innerText.trim(),
+                    })
+                  }
+                  className="cursor-text whitespace-pre-line rounded p-1 text-center text-black/95 outline-none transition hover:bg-blue-50/40 focus:bg-blue-50/50 focus:ring-1 focus:ring-primary/50 print:hover:bg-transparent"
+                  title="Clique para editar a Ouvidoria diretamente"
+                >
                   {expediente.ouvidoria}
+                </div>
+              </div>
+
+              <div>
+                <h2 className="mb-1.5 border border-black px-2 py-0.5 text-center text-[8.5pt] font-bold uppercase">
+                  EXPEDIENTE
+                </h2>
+                <div
+                  contentEditable
+                  suppressContentEditableWarning
+                  onBlur={(e) =>
+                    onUpdateExpediente({
+                      expediente: e.currentTarget.innerText.trim(),
+                    })
+                  }
+                  className="cursor-text whitespace-pre-line rounded p-1 text-center text-black/95 outline-none transition hover:bg-blue-50/40 focus:bg-blue-50/50 focus:ring-1 focus:ring-primary/50 print:hover:bg-transparent"
+                  title="Clique para editar o Expediente diretamente"
+                >
+                  {expediente.expediente}
                 </div>
               </div>
             </div>

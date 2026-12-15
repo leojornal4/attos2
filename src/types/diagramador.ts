@@ -118,14 +118,128 @@ export function formatPortugueseFullDate(date = new Date()): string {
 }
 
 export const DEFAULT_EXPEDIENTE: ExpedienteData = {
-  executivo:
-    "Prefeito Municipal de Itaguaí\nVice-Prefeito Municipal\nSecretaria Municipal de Governo\nSecretaria Municipal de Administração\nProcuradoria-Geral do Município",
-  legislativo:
-    "Câmara Municipal de Itaguaí\nMesa Diretora\nPresidência do Poder Legislativo",
-  expediente:
-    "Jornal Oficial de Itaguaí — Órgão oficial de divulgação dos atos dos Poderes Executivo e Legislativo.\nPeriodicidade: Conforme demanda oficial.\nDistribuição Gratuita em formato digital.",
-  ouvidoria:
-    "Ouvidoria Geral do Município\nAtendimento ao Cidadão\nPortal da Transparência: https://novoportal.itaguai.rj.gov.br/",
+  executivo: `Prefeito
+Haroldo Rodrigues Jesus Neto
+
+Vice-Prefeito
+(Vago)
+
+Procurador-Geral do Município
+Estevão Silva Jardim Botas
+
+Controladora Geral do Município
+Flavia Cristina de Oliveira Coelho Borges
+
+Secretário Municipal de Governo
+Milton Valviesse Gama
+
+Secretária Municipal de Fazenda
+Emmanuelle Vieira
+
+Secretário Municipal de Ciência, Tecnologia, Inovação e Comunicação
+Rafael de Farias Rocha
+
+Secretário Municipal de Administração
+Luiz Joed Cabral Coelho
+
+Secretário Municipal de Licitações e Contratos
+Bruno Barbosa de Souza (Interino)
+
+Secretário Municipal de Educação
+Milton Valviesse Gama (Interino)
+
+Secretário Municipal de Cultura
+Willian Cezar de Castro Padela
+
+Secretária Municipal de Gabinete
+Luciana da Silva Miranda Pereira Câmara
+
+Secretária Municipal da Mulher
+Juliana Rodrigues Silva
+
+Secretário Municipal de Saúde
+André Luiz Arêde da Silva
+
+Secretário Municipal de Eventos
+Fabio Luis da Silva Rocha
+
+Secretário Municipal de Desenvolvimento Econômico
+Andre Luis Reis de Amorim
+
+Secretário Municipal de Planejamento
+Jocimar Pereira do Nascimento
+
+Secretário Municipal de Turismo
+Fernando Stein Kuchenbecker Junior
+
+Secretário Municipal de Esporte
+Marcello Barreto de Santana
+
+Secretário Municipal de Relações Institucionais
+Robens Fonseca Pedrosa Junior
+
+Secretário Municipal de Agricultura e Pesca
+Carlos Eduardo Kifer Moreira Ribeiro
+
+Secretário Municipal de Transportes e Mobilidade Urbana
+Oineguelando Rodrigues Eugenio da Silva
+
+Secretária Municipal de Assistência Social
+Sammyta Zillmann Rocha Costa
+
+Secretário Municipal de Obras e Urbanismo
+Agenor de Oliveira Teixeira
+
+Secretária Municipal de Ambiente, Mudanças do Clima e Bem Estar Animal
+João Carlos Gomes Monteiro (Interino)
+
+Secretário Municipal de Ordem Pública e Limpeza Urbana
+Adilson Pereira Campos Junior
+
+Secretário Municipal de Segurança Pública, Defesa Civil e Trânsito
+Roberto Lucio Espolador Guimaraes
+
+Secretário Municipal dos Portos
+Ronaldo Fucci
+
+Secretário Municipal de Trabalho e Renda
+Olindino Cerqueira de Sousa
+
+Presidente ITAPREVI
+Carlos Eduardo Cruz Ferreira Gonçalves
+
+Procon Itaguaí
+Robens Fonseca Pedrosa Junior (Interino)`,
+  legislativo: `MESA DIRETORA
+Presidente:
+Vice-Presidente: Fabiano José Nunes
+2º Vice-Presidente: Guilherme Severino C. de Farias Kifer Ribeiro
+3º Vice-Presidente: Patrícia Fernanda Kuchenbecker
+1º Secretário: Rachel Secundo da Silva
+2º Secretário: Alexandro Valença de Paula
+
+PLENÁRIO
+Vereador: Alecsandro Alves de Azevedo
+Vereador: Vinicius Alves de Moura Brito
+Vereador: José Domingos do Rozário
+Vereador: Julio Cezar José de Andrade Filho
+Vereador: Karine Brandão Barbosa de Lima
+Vereador: Noel Pedrosa de Melo`,
+  ouvidoria: `https://falabr.cgu.gov.br/v2/manifestacoes/registrar
+
+Ouvidor Geral
+Valdeir da Silva Monteiro`,
+  expediente: `Jornal Oficial de Itaguaí
+Lei nº 2.641, de 18 de dezembro de 2007
+Alteração na Lei nº 3.232, 20 de maio de 2014
+
+Disponível para download em:
+https://novoportal.itaguai.rj.gov.br/
+
+Secretaria Municipal de Governo
+Email: publicacao@itaguai.rj.gov.br
+Rua: General Bocaiúva, 636, Centro, Itaguaí.
+Tel: 3782-9000 | www.itaguai.rj.gov.br`,
 };
 
 export function createDefaultDocument(): DiagramadorDocument {
