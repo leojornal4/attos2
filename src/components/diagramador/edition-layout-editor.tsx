@@ -45,6 +45,7 @@ import {
   applySmartAutoFormat,
   importPdfFileForLayout,
   importWordFile,
+  renderPdfPagesAsImages,
 } from "@/lib/diagramador-importer";
 import {
   createDefaultDocument,
@@ -301,14 +302,18 @@ export function EditionLayoutEditor() {
   const [activeTab, setActiveTab] = useState<EditorTab>("estilo");
   const [selectedBlockId, setSelectedBlockId] = useState<string | null>("blk-act-1");
   const [zoom, setZoom] = useState<number>(0.72);
-  const [importing, setImporting] = useState<"word" | "pdf" | null>(null);
+  const [importing, setImporting] = useState<"word" | "pdf" | "embed-pdf" | null>(null);
   const [importMode, setImportMode] = useState<"replace" | "append">("replace");
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [showExpedienteFields, setShowExpedienteFields] = useState(false);
 
   const wordInputRef = useRef<HTMLInputElement | null>(null);
   const pdfInputRef = useRef<HTMLInputElement | null>(null);
+  const embedPdfInputRef = useRef<HTMLInputElement | null>(null);
   const crestInputRef = useRef<HTMLInputElement | null>(null);
+  const savedA4RangeRef = useRef<Range | null>(null);
+  const savedA4ContainerRef = useRef<HTMLElement | null>(null);
+  const embedAsNewBlockRef = useRef<boolean>(false);
 
   // Carrega rascunho e brasão salvo
   useEffect(() => {
@@ -443,6 +448,109 @@ export function EditionLayoutEditor() {
     } finally {
       setImporting(null);
       if (pdfInputRef.current) pdfInputRef.current.value = "";
+    }
+  }
+
+  function triggerEmbedPdf(asNewBlock = false) {
+    embedAsNewBlockRef.current = asNewBlock;
+    if (!asNewBlock) {
+      const container = getActiveA4EditableContainer();
+      const sel = window.getSelection();
+      if (container && sel && sel.rangeCount > 0) {
+        savedA4ContainerRef.current = container;
+        savedA4RangeRef.current = sel.getRangeAt(0).cloneRange();
+      } else {
+        savedA4ContainerRef.current = null;
+        savedA4RangeRef.current = null;
+      }
+    }
+    embedPdfInputRef.current?.click();
+  }
+
+  async function handleEmbedPdfPages(files: FileList | null) {
+    if (!files || files.length === 0) return;
+    const file = files[0];
+    setImporting("embed-pdf");
+    try {
+      const rendered = await renderPdfPagesAsImages(file, 2.0);
+      if (rendered.pageImages.length === 0) {
+        flashStatus("Nenhuma página pôde ser renderizada do PDF.");
+        return;
+      }
+
+      const imgsHtml = rendered.pageImages
+        .map(
+          (src, idx) =>
+            `<img src="${src}" alt="${rendered.fileName} - Página ${idx + 1}" />`
+        )
+        .join("");
+      const embedHtml = `<div class="gazette-pdf-embed" contenteditable="false" data-pdf-name="${rendered.fileName.replace(/"/g, "")}">${imgsHtml}</div><p><br></p>`;
+
+      const container = savedA4ContainerRef.current;
+      const range = savedA4RangeRef.current;
+
+      if (!embedAsNewBlockRef.current && container && range && document.body.contains(container)) {
+        const blockId = container.getAttribute("data-diagramador-block-id");
+        if (blockId) {
+          const temp = document.createElement("div");
+          temp.innerHTML = embedHtml;
+          const frag = document.createDocumentFragment();
+          while (temp.firstChild) {
+            frag.appendChild(temp.firstChild);
+          }
+
+          // Insere logo após o bloco/parágrafo onde o cursor está (para não quebrar no meio de uma frase)
+          let anchorNode: Node | null = range.endContainer;
+          while (anchorNode && anchorNode.parentNode !== container) {
+            anchorNode = anchorNode.parentNode;
+          }
+          if (anchorNode && anchorNode.parentNode === container) {
+            anchorNode.parentNode.insertBefore(frag, anchorNode.nextSibling);
+          } else {
+            container.appendChild(frag);
+          }
+
+          updateBlock(blockId, { html: container.innerHTML });
+          flashStatus(
+            `PDF "${rendered.fileName}" (${rendered.pageCount} pág.) inserido na largura da coluna.`
+          );
+          return;
+        }
+      }
+
+      // Fallback ou quando clicado em "+ Anexo PDF": cria bloco dedicado logo após o bloco selecionado
+      const newId = `blk-pdf-${Date.now()}`;
+      const newBlock: DiagramadorBlock = {
+        id: newId,
+        type: "act-content",
+        html: embedHtml,
+      };
+      setDoc((prev) => {
+        const idx = selectedBlockId
+          ? prev.blocks.findIndex((b) => b.id === selectedBlockId)
+          : -1;
+        if (idx >= 0) {
+          const next = [...prev.blocks];
+          next.splice(idx + 1, 0, newBlock);
+          return { ...prev, blocks: next };
+        }
+        return { ...prev, blocks: [...prev.blocks, newBlock] };
+      });
+      setSelectedBlockId(newId);
+      flashStatus(
+        `PDF "${rendered.fileName}" (${rendered.pageCount} pág.) inserido como bloco na coluna.`
+      );
+    } catch (err) {
+      flashStatus(
+        err instanceof Error
+          ? `Erro ao inserir PDF: ${err.message}`
+          : "Não foi possível renderizar o PDF."
+      );
+    } finally {
+      setImporting(null);
+      savedA4RangeRef.current = null;
+      savedA4ContainerRef.current = null;
+      if (embedPdfInputRef.current) embedPdfInputRef.current.value = "";
     }
   }
 
@@ -809,6 +917,13 @@ export function EditionLayoutEditor() {
         accept="application/pdf,.pdf"
         className="hidden"
         onChange={(e) => void handleImportPdf(e.target.files)}
+      />
+      <input
+        ref={embedPdfInputRef}
+        type="file"
+        accept="application/pdf,.pdf"
+        className="hidden"
+        onChange={(e) => void handleEmbedPdfPages(e.target.files)}
       />
       <input
         ref={crestInputRef}
@@ -1345,6 +1460,19 @@ export function EditionLayoutEditor() {
                   <Table2 className="h-3.5 w-3.5" />
                   Tabela
                 </button>
+                <button
+                  type="button"
+                  disabled={importing !== null}
+                  onClick={() => triggerEmbedPdf(true)}
+                  className="tactile-press col-span-2 flex items-center justify-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50/70 px-2.5 py-2 text-[11px] font-semibold text-rose-700 hover:bg-rose-100"
+                >
+                  {importing === "embed-pdf" ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <FileUp className="h-3.5 w-3.5" />
+                  )}
+                  Anexar PDF Completo (páginas na coluna)
+                </button>
               </div>
 
               {/* Lista de blocos */}
@@ -1877,6 +2005,22 @@ export function EditionLayoutEditor() {
                 title="Alinhar quadro na base (vertical)"
               >
                 <AlignVerticalJustifyEnd className="h-3.5 w-3.5" />
+              </button>
+              <span className="mx-1 h-4 w-px bg-zinc-200" />
+              <button
+                type="button"
+                disabled={importing !== null}
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => triggerEmbedPdf(false)}
+                className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-rose-50/90 px-2 py-1 text-[11px] font-semibold text-rose-700 transition hover:bg-rose-100 disabled:opacity-50"
+                title="Inserir arquivo PDF completo aqui (todas as páginas ajustadas à largura da coluna)"
+              >
+                {importing === "embed-pdf" ? (
+                  <Loader2 className="h-3 w-3 animate-spin" />
+                ) : (
+                  <FileUp className="h-3 w-3" />
+                )}
+                Inserir PDF
               </button>
             </div>
 

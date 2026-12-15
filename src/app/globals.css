@@ -181,6 +181,29 @@
   font-weight: 700;
 }
 
+.gazette-content .gazette-pdf-embed {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 6px 0 8px;
+  width: 100%;
+}
+
+.gazette-content .gazette-pdf-embed img {
+  display: block;
+  width: 100%;
+  height: auto;
+  border: 0.5px solid #e4e4e7;
+  break-inside: avoid;
+  page-break-inside: avoid;
+}
+
+@media print {
+  .gazette-content .gazette-pdf-embed img {
+    border: none;
+  }
+}
+
 @media print {
   @page {
     size: A4 portrait;

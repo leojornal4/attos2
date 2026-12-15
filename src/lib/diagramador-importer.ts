@@ -368,6 +368,52 @@ export async function importPdfFileForLayout(file: File): Promise<ImportResult> 
 }
 
 /**
+ * Renderiza todas as páginas de um PDF em imagens de alta resolução para inserção visual
+ * na largura da coluna, empilhadas uma abaixo da outra.
+ */
+export async function renderPdfPagesAsImages(
+  file: File,
+  scale = 2.0
+): Promise<{ fileName: string; pageCount: number; pageImages: string[] }> {
+  const pdfjs = await import("pdfjs-dist");
+  pdfjs.GlobalWorkerOptions.workerSrc = "/pdf.worker.min.mjs";
+
+  const arrayBuffer = await file.arrayBuffer();
+  const loadingTask = pdfjs.getDocument({ data: new Uint8Array(arrayBuffer) });
+  const pdf = await loadingTask.promise;
+
+  const pageImages: string[] = [];
+  const total = pdf.numPages;
+
+  for (let pageNum = 1; pageNum <= total; pageNum++) {
+    const page = await pdf.getPage(pageNum);
+    const viewport = page.getViewport({ scale });
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.floor(viewport.width);
+    canvas.height = Math.floor(viewport.height);
+    const ctx = canvas.getContext("2d");
+    if (!ctx) continue;
+
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+    await page.render({
+      canvasContext: ctx,
+      viewport,
+      canvas,
+    }).promise;
+
+    pageImages.push(canvas.toDataURL("image/jpeg", 0.92));
+  }
+
+  return {
+    fileName: file.name,
+    pageCount: total,
+    pageImages,
+  };
+}
+
+/**
  * Aplica "Ajuste Inteligente" em todos os blocos existentes do documento
  */
 export function applySmartAutoFormat(blocks: DiagramadorBlock[]): DiagramadorBlock[] {
