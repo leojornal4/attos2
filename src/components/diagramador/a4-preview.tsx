@@ -91,30 +91,72 @@ function EditableActBlock({
     );
   }
 
+  const isVisuallyEmpty = (html: string): boolean => {
+    if (html.includes("<img") || html.includes("<table")) return false;
+    const stripped = html
+      .replace(/<[^>]+>/g, "")
+      .replace(/&nbsp;/gi, " ")
+      .trim();
+    return stripped.length === 0;
+  };
+
+  const emptyBlock = isVisuallyEmpty(block.html);
+
   return (
     <div
-      ref={ref}
-      data-diagramador-block-id={block.id}
-      contentEditable
-      suppressContentEditableWarning
-      onFocus={onSelect}
-      onClick={onSelect}
-      onInput={(e) => {
-        const updated = e.currentTarget.innerHTML;
-        lastHtmlRef.current = updated;
-        onChangeHtml(updated);
-      }}
       style={{
         columnSpan: block.spanAllColumns ? "all" : "none",
       }}
-      className={`cursor-text rounded-[2px] outline-none transition print:ring-0 ${
-        block.spanAllColumns ? "gazette-span-all" : ""
-      } ${
-        isSelected
-          ? "ring-2 ring-primary/50 ring-offset-2"
-          : "hover:bg-blue-50/25 focus:ring-2 focus:ring-primary/50"
-      }`}
-    />
+      className={`group relative ${block.spanAllColumns ? "gazette-span-all" : ""}`}
+    >
+      {emptyBlock && (
+        <button
+          type="button"
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={(e) => {
+            e.stopPropagation();
+            onDelete();
+          }}
+          className={`absolute right-1 top-1/2 z-10 -translate-y-1/2 inline-flex items-center gap-1 rounded-md border border-red-200 bg-white/95 px-1.5 py-0.5 text-[9.5px] font-semibold text-red-600 shadow-sm transition hover:bg-red-50 print:hidden ${
+            isSelected ? "opacity-100" : "opacity-0 group-hover:opacity-100"
+          }`}
+          title="Remover bloco vazio (ou pressione Backspace)"
+        >
+          <Trash2 className="h-2.5 w-2.5" />
+          Remover vazio
+        </button>
+      )}
+      <div
+        ref={ref}
+        data-diagramador-block-id={block.id}
+        contentEditable
+        suppressContentEditableWarning
+        onFocus={onSelect}
+        onClick={onSelect}
+        onKeyDown={(e) => {
+          if (
+            (e.key === "Backspace" || e.key === "Delete") &&
+            ref.current &&
+            isVisuallyEmpty(ref.current.innerHTML)
+          ) {
+            e.preventDefault();
+            onDelete();
+          }
+        }}
+        onInput={(e) => {
+          const updated = e.currentTarget.innerHTML;
+          lastHtmlRef.current = updated;
+          onChangeHtml(updated);
+        }}
+        className={`cursor-text rounded-[2px] outline-none transition print:ring-0 ${
+          emptyBlock ? "min-h-[16px]" : ""
+        } ${
+          isSelected
+            ? "ring-2 ring-primary/50 ring-offset-2"
+            : "hover:bg-blue-50/25 focus:ring-2 focus:ring-primary/50"
+        }`}
+      />
+    </div>
   );
 }
 

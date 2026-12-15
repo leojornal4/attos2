@@ -477,7 +477,12 @@ export function splitLongActBlocks(blocks: DiagramadorBlock[]): DiagramadorBlock
 
     let partIndex = 0;
     const pushPart = (html: string) => {
-      if (!html.trim()) return;
+      const hasMedia = html.includes("<img") || html.includes("<table");
+      const plainText = html
+        .replace(/<[^>]+>/g, "")
+        .replace(/&nbsp;/gi, " ")
+        .trim();
+      if (!hasMedia && plainText.length === 0) return;
       result.push({
         ...block,
         id: partIndex === 0 ? block.id : `${block.id}-p${partIndex}`,
