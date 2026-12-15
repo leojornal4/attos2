@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
@@ -11,6 +11,8 @@ import {
   LayoutDashboard,
   LogOut,
   Menu,
+  PanelLeftClose,
+  PanelLeftOpen,
   Search,
   Settings,
   Upload,
@@ -21,6 +23,8 @@ import { BrandLogo } from "./brand-logo";
 import { Button } from "@/components/ui/button";
 import { createClient, isSupabaseConfigured } from "@/lib/supabase/client";
 import { cn } from "@/lib/utils";
+
+const SIDEBAR_STORAGE_KEY = "attos2_sidebar_collapsed_v1";
 
 const ADMIN_NAV_GROUPS = [
   {
@@ -60,8 +64,43 @@ const PAGE_TITLES: Record<string, string> = {
 export function AdminShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [collapsed, setCollapsed] = useState(false);
 
   const currentTitle = PAGE_TITLES[pathname] ?? "Administração";
+  const isWideWorkspace = pathname.startsWith("/admin/diagramador");
+
+  useEffect(() => {
+    try {
+      const saved = localStorage.getItem(SIDEBAR_STORAGE_KEY);
+      if (saved === "1") setCollapsed(true);
+    } catch {
+      // ignora
+    }
+  }, []);
+
+  // Atalho rápido Ctrl + \ para encolher/expandir barra lateral sem conflitar com Ctrl+B (negrito)
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key === "\\") {
+        e.preventDefault();
+        toggleCollapsed();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
+
+  function toggleCollapsed() {
+    setCollapsed((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem(SIDEBAR_STORAGE_KEY, next ? "1" : "0");
+      } catch {
+        // ignora
+      }
+      return next;
+    });
+  }
 
   async function handleSignOut() {
     if (isSupabaseConfigured()) {
@@ -71,12 +110,36 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
     window.location.assign("/login");
   }
 
-  const sidebarContent = (
+  const renderSidebarContent = (isCompact: boolean) => (
     <div className="flex h-full flex-col">
-      <div className="flex h-14 items-center justify-between border-b border-border/80 px-4">
-        <Link href="/admin/dashboard" onClick={() => setMobileOpen(false)}>
-          <BrandLogo />
+      {/* Topo da Sidebar */}
+      <div
+        className={cn(
+          "flex h-14 items-center border-b border-border/70 transition-all duration-200",
+          isCompact ? "justify-center px-2" : "justify-between px-4"
+        )}
+      >
+        <Link
+          href="/admin/dashboard"
+          onClick={() => setMobileOpen(false)}
+          title="Attos Oficiais 2.0"
+          className="flex items-center overflow-hidden"
+        >
+          <BrandLogo compact={isCompact} />
         </Link>
+
+        {!isCompact && (
+          <button
+            type="button"
+            onClick={toggleCollapsed}
+            className="tactile-press hidden rounded-lg p-1.5 text-zinc-400 transition hover:bg-zinc-100 hover:text-zinc-800 lg:inline-flex"
+            title="Encolher barra lateral (Ctrl + \)"
+            aria-label="Encolher barra lateral"
+          >
+            <PanelLeftClose className="h-4 w-4" />
+          </button>
+        )}
+
         <button
           type="button"
           onClick={() => setMobileOpen(false)}
@@ -87,30 +150,48 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
         </button>
       </div>
 
-      {/* Seletor visual de organização (multi-tenant) */}
-      <div className="border-b border-border/60 p-3">
-        <div className="flex items-center gap-2.5 rounded-md border border-border/80 bg-zinc-50/70 px-2.5 py-2">
-          <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded bg-white border border-border text-muted-foreground">
+      {/* Seletor visual de organização */}
+      <div className={cn("border-b border-border/60", isCompact ? "p-2.5" : "p-3")}>
+        <div
+          title={isCompact ? "Prefeitura Municipal de Itaguaí" : undefined}
+          className={cn(
+            "flex items-center rounded-xl border border-border/70 bg-zinc-50/70 transition-all",
+            isCompact ? "justify-center p-2" : "gap-2.5 px-2.5 py-2"
+          )}
+        >
+          <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-border/80 bg-white text-primary shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
             <Building2 className="h-3.5 w-3.5" />
           </div>
-          <div className="min-w-0 flex-1">
-            <p className="truncate text-xs font-medium text-foreground">
-              Prefeitura de Exemplo
-            </p>
-            <p className="truncate text-[11px] text-muted-foreground">
-              Ambiente Multi-Tenant
-            </p>
-          </div>
+          {!isCompact && (
+            <div className="min-w-0 flex-1">
+              <p className="truncate text-xs font-semibold text-foreground">
+                Prefeitura de Itaguaí
+              </p>
+              <p className="truncate text-[11px] text-muted-foreground">
+                Jornal Oficial
+              </p>
+            </div>
+          )}
         </div>
       </div>
 
       {/* Navegação */}
-      <nav className="flex-1 space-y-5 overflow-y-auto px-3 py-4" aria-label="Menu administrativo">
-        {ADMIN_NAV_GROUPS.map((group) => (
+      <nav
+        className={cn(
+          "flex-1 overflow-y-auto py-3.5",
+          isCompact ? "space-y-3 px-2" : "space-y-5 px-3"
+        )}
+        aria-label="Menu administrativo"
+      >
+        {ADMIN_NAV_GROUPS.map((group, gIdx) => (
           <div key={group.label} className="space-y-1">
-            <p className="px-2.5 text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
-              {group.label}
-            </p>
+            {isCompact ? (
+              gIdx > 0 && <div className="mx-auto my-2 h-px w-6 bg-zinc-200/80" />
+            ) : (
+              <p className="px-2.5 text-[10.5px] font-semibold uppercase tracking-wider text-zinc-400">
+                {group.label}
+              </p>
+            )}
             {group.items.map((item) => {
               const Icon = item.icon;
               const isActive =
@@ -120,20 +201,24 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
                   key={item.href}
                   href={item.href}
                   onClick={() => setMobileOpen(false)}
+                  title={isCompact ? item.label : undefined}
                   className={cn(
-                    "flex items-center gap-2.5 rounded-md px-2.5 py-1.5 text-sm font-medium transition-colors",
+                    "tactile-press flex items-center rounded-xl text-sm font-medium transition-all duration-150",
+                    isCompact
+                      ? "mx-auto h-10 w-10 justify-center"
+                      : "gap-2.5 px-2.5 py-2",
                     isActive
-                      ? "bg-accent text-accent-foreground"
-                      : "text-zinc-600 hover:bg-secondary hover:text-foreground"
+                      ? "bg-blue-50/90 text-primary shadow-[inset_0_0_0_1px_rgba(37,99,235,0.14)]"
+                      : "text-zinc-600 hover:bg-zinc-100/80 hover:text-zinc-950"
                   )}
                 >
                   <Icon
                     className={cn(
-                      "h-4 w-4",
+                      "h-4 w-4 shrink-0",
                       isActive ? "text-primary" : "text-zinc-400"
                     )}
                   />
-                  {item.label}
+                  {!isCompact && <span className="truncate">{item.label}</span>}
                 </Link>
               );
             })}
@@ -142,21 +227,34 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
       </nav>
 
       {/* Rodapé da Sidebar */}
-      <div className="space-y-1 border-t border-border/80 p-3">
+      <div
+        className={cn(
+          "space-y-1 border-t border-border/70 pb-4 pt-3",
+          isCompact ? "px-2" : "px-3"
+        )}
+      >
         <Link
           href="/jornais"
-          className="flex items-center justify-between rounded-md px-2.5 py-2 text-xs font-medium text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
+          title={isCompact ? "Abrir Portal Público" : undefined}
+          className={cn(
+            "tactile-press flex items-center rounded-xl text-xs font-medium text-muted-foreground transition-colors hover:bg-zinc-100 hover:text-foreground",
+            isCompact ? "mx-auto h-9 w-9 justify-center" : "justify-between px-2.5 py-2"
+          )}
         >
-          <span>Abrir Portal Público</span>
-          <ExternalLink className="h-3.5 w-3.5" />
+          {!isCompact && <span>Abrir Portal Público</span>}
+          <ExternalLink className="h-3.5 w-3.5 shrink-0" />
         </Link>
         <button
           type="button"
           onClick={() => void handleSignOut()}
-          className="flex w-full items-center justify-between rounded-md px-2.5 py-2 text-xs font-medium text-muted-foreground transition-colors hover:bg-red-50 hover:text-red-700"
+          title={isCompact ? "Sair do Painel" : undefined}
+          className={cn(
+            "tactile-press flex w-full items-center rounded-xl text-xs font-medium text-muted-foreground transition-colors hover:bg-red-50 hover:text-red-700",
+            isCompact ? "mx-auto h-9 w-9 justify-center" : "justify-between px-2.5 py-2"
+          )}
         >
-          <span>Sair do Painel</span>
-          <LogOut className="h-3.5 w-3.5" />
+          {!isCompact && <span>Sair do Painel</span>}
+          <LogOut className="h-3.5 w-3.5 shrink-0" />
         </button>
       </div>
     </div>
@@ -164,9 +262,14 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
 
   return (
     <div className="flex min-h-screen bg-zinc-50/40">
-      {/* Sidebar Desktop */}
-      <aside className="hidden w-60 shrink-0 border-r border-border/80 bg-white lg:block print:hidden">
-        <div className="sticky top-0 h-screen">{sidebarContent}</div>
+      {/* Sidebar Desktop colapsável com transição fluida */}
+      <aside
+        className={cn(
+          "hidden shrink-0 border-r border-border/80 bg-white/95 backdrop-blur-sm transition-[width] duration-200 ease-out lg:block print:hidden",
+          collapsed ? "w-[68px]" : "w-60"
+        )}
+      >
+        <div className="sticky top-0 h-screen">{renderSidebarContent(collapsed)}</div>
       </aside>
 
       {/* Drawer Mobile */}
@@ -177,7 +280,7 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
             onClick={() => setMobileOpen(false)}
           />
           <aside className="relative z-10 w-64 bg-white shadow-xl">
-            {sidebarContent}
+            {renderSidebarContent(false)}
           </aside>
         </div>
       )}
@@ -185,22 +288,33 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
       {/* Área Principal */}
       <div className="flex min-w-0 flex-1 flex-col">
         <header className="sticky top-0 z-20 flex h-14 items-center justify-between border-b border-border/80 bg-white/90 px-4 backdrop-blur-md sm:px-6 print:hidden">
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-2.5">
             <button
               type="button"
               onClick={() => setMobileOpen(true)}
-              className="rounded-md p-1.5 text-muted-foreground hover:bg-secondary lg:hidden"
+              className="rounded-lg p-1.5 text-muted-foreground hover:bg-secondary lg:hidden"
               aria-label="Abrir menu"
             >
               <Menu className="h-4 w-4" />
             </button>
+            {collapsed && (
+              <button
+                type="button"
+                onClick={toggleCollapsed}
+                className="tactile-press hidden rounded-lg p-1.5 text-zinc-500 transition hover:bg-zinc-100 hover:text-zinc-900 lg:inline-flex"
+                title="Expandir barra lateral (Ctrl + \)"
+                aria-label="Expandir barra lateral"
+              >
+                <PanelLeftOpen className="h-4 w-4" />
+              </button>
+            )}
             <h1 className="text-sm font-semibold tracking-tight text-foreground">
               {currentTitle}
             </h1>
           </div>
 
           <div className="flex items-center gap-2">
-            <Button variant="outline" size="sm" asChild>
+            <Button variant="outline" size="sm" asChild className="rounded-xl">
               <Link href="/admin/upload">
                 <Upload className="h-3.5 w-3.5" />
                 <span className="hidden sm:inline">Nova Edição</span>
@@ -209,7 +323,12 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
           </div>
         </header>
 
-        <main className="mx-auto w-full max-w-6xl flex-1 px-4 pb-24 pt-6 sm:px-6 lg:pb-8 print:max-w-none print:p-0">
+        <main
+          className={cn(
+            "mx-auto w-full flex-1 px-4 pb-24 pt-5 sm:px-6 lg:pb-8 print:max-w-none print:p-0",
+            isWideWorkspace ? "max-w-[1440px]" : "max-w-6xl"
+          )}
+        >
           <div className="animate-page-enter print:animate-none">{children}</div>
         </main>
 
@@ -233,7 +352,7 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
                 key={tab.href}
                 href={tab.href}
                 className={cn(
-                  "tactile-press flex min-w-[64px] flex-col items-center gap-0.5 rounded-xl px-3 py-1.5 text-[11px] font-medium",
+                  "tactile-press flex min-w-[60px] flex-col items-center gap-0.5 rounded-xl px-2.5 py-1.5 text-[11px] font-medium",
                   active
                     ? "bg-blue-50 text-primary"
                     : "text-zinc-500 hover:text-zinc-900"
