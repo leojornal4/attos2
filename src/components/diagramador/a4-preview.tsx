@@ -508,11 +508,15 @@ export function A4Preview({
           if (
             b.type === "act-content" &&
             !b.html.includes("<img") &&
-            !b.html.includes("<table") &&
             !b.html.includes("<ul") &&
             !b.html.includes("<ol")
           ) {
             const plain = b.html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
+            if (b.html.includes("<table")) {
+              // Quadro de 1 célula vindo do Word (ex.: "PREFEITURA MUNICIPAL DE ITAGUAÍ / ATOS DA SECRETARIA...")
+              const tdCount = (b.html.match(/<t[dh]\b/gi) || []).length;
+              return tdCount <= 2 && plain.length > 0 && plain.length <= 150;
+            }
             return plain.length > 0 && plain.length <= 110;
           }
           return false;

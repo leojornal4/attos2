@@ -2902,6 +2902,16 @@ export function EditionLayoutEditor() {
                 )}
                 Inserir PDFs
               </button>
+              <button
+                type="button"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => calhauInputRef.current?.click()}
+                className="inline-flex items-center gap-1 rounded-lg border border-blue-200 bg-blue-50/90 px-2 py-1 text-[11px] font-semibold text-blue-700 transition hover:bg-blue-100"
+                title="Inserir imagem de Calhau logo abaixo do bloco selecionado"
+              >
+                <ImagePlus className="h-3 w-3" />
+                Calhau
+              </button>
               {selectedBlock && (
                 <button
                   type="button"
