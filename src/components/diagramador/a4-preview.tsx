@@ -268,7 +268,38 @@ function EditableActBlock({
   );
 }
 
-function createMeasurementNodeForBlock(block: DiagramadorBlock): HTMLElement {
+interface PaginatedItem {
+  block: DiagramadorBlock;
+  sliceKey: string;
+  sliceHtml?: string;
+  sliceStart?: number;
+  sliceEnd?: number;
+}
+
+function spliceBlockHtmlSlice(
+  fullHtml: string,
+  sliceStart: number,
+  sliceEnd: number,
+  nextSliceHtml: string
+): string {
+  if (typeof window === "undefined") return fullHtml;
+  const parser = new DOMParser();
+  const parsed = parser.parseFromString(`<div>${fullHtml}</div>`, "text/html");
+  const root = parsed.body.firstElementChild;
+  if (!root) return nextSliceHtml;
+  const children = Array.from(root.children);
+  const before = children
+    .slice(0, sliceStart)
+    .map((el) => el.outerHTML)
+    .join("\n");
+  const after = children
+    .slice(sliceEnd)
+    .map((el) => el.outerHTML)
+    .join("\n");
+  return [before, nextSliceHtml, after].filter(Boolean).join("\n");
+}
+
+function createMeasurementNodeForBlock(block: DiagramadorBlock, overrideHtml?: string): HTMLElement {
   const wrapper = document.createElement("div");
   if (block.spanAllColumns) {
     wrapper.style.columnSpan = "all";
@@ -299,7 +330,7 @@ function createMeasurementNodeForBlock(block: DiagramadorBlock): HTMLElement {
   }
 
   wrapper.className = wrapper.className.trim();
-  wrapper.innerHTML = block.html;
+  wrapper.innerHTML = overrideHtml ?? block.html;
   if (block.imageWidthPercent && block.imageWidthPercent < 100) {
     wrapper.querySelectorAll("img").forEach((img) => {
       img.style.width = `${block.imageWidthPercent}%`;
@@ -605,11 +636,11 @@ export function A4Preview({
       : Math.max(80, Math.floor((usableHeightMm - 16) / 2));
 
   const measurerRef = useRef<HTMLDivElement | null>(null);
-  const [paginatedBlocks, setPaginatedBlocks] = useState<DiagramadorBlock[][]>(() => [
-    blocks,
+  const [paginatedPages, setPaginatedPages] = useState<PaginatedItem[][]>(() => [
+    blocks.map((block) => ({ block, sliceKey: block.id })),
   ]);
 
-  // Paginador real por altura A4: enche Coluna 1 -> pula para Coluna 2 (e 3) -> cria novas páginas A4 automaticamente
+  // Paginador real por altura A4: enche Coluna 1 -> pula para Coluna 2 (e 3) -> flui parágrafos entre páginas sem deixar buracos
   useEffect(() => {
     let cancelled = false;
 
@@ -617,7 +648,9 @@ export function A4Preview({
       void (async () => {
         const measurer = measurerRef.current;
         if (!measurer || blocks.length === 0) {
-          if (!cancelled) setPaginatedBlocks([blocks]);
+          if (!cancelled) {
+            setPaginatedPages([blocks.map((block) => ({ block, sliceKey: block.id }))]);
+          }
           return;
         }
 
@@ -636,9 +669,9 @@ export function A4Preview({
         }
         if (cancelled || !measurerRef.current) return;
 
-        const pages: DiagramadorBlock[][] = [];
-        let currentPage: DiagramadorBlock[] = [];
-        measurer.innerHTML = "";
+        const pages: PaginatedItem[][] = [];
+        let currentPage: PaginatedItem[] = [];
+        measurer.textContent = "";
 
         const hasOverflow = () => {
           if (settings.columns === 1) {
@@ -657,11 +690,9 @@ export function A4Preview({
           ) {
             const plain = b.html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
             if (b.html.includes("<table")) {
-              // Quadro de 1 célula vindo do Word (ex.: "PREFEITURA MUNICIPAL DE ITAGUAÍ / ATOS DA SECRETARIA...")
               const tdCount = (b.html.match(/<t[dh]\b/gi) || []).length;
               return tdCount <= 2 && plain.length > 0 && plain.length <= 150;
             }
-            // Só considera título se for curto E em maiúsculas ou começar com título de ato/seção (não puxa "Art. 2º" nem assinatura)
             const isUpperHeading =
               plain.length > 0 &&
               plain.length <= 90 &&
@@ -677,6 +708,8 @@ export function A4Preview({
           return false;
         };
 
+        const htmlParser = new DOMParser();
+
         for (let i = 0; i < blocks.length; i++) {
           const block = blocks[i];
           const node = allNodes[i];
@@ -684,7 +717,7 @@ export function A4Preview({
           // Quebra manual de página solicitada pelo usuário antes deste bloco
           if (block.pageBreakBefore && currentPage.length > 0) {
             pages.push(currentPage);
-            currentPage = [block];
+            currentPage = [{ block, sliceKey: block.id }];
             measurer.textContent = "";
             measurer.appendChild(node);
             continue;
@@ -697,26 +730,96 @@ export function A4Preview({
               measurer.removeChild(node);
             }
 
-            // Evita deixar cabeçalho de secretaria/categoria ou título curto (ex.: "NOTIFICAÇÃO PROCESSOS") órfão no fim da página antes do PDF/ato
-            const carried: DiagramadorBlock[] = [];
+            // Tenta fluir parcialmente os parágrafos deste ato no espaço livre da página atual antes de continuar na próxima!
+            const canSliceAct =
+              block.type === "act-content" &&
+              !block.spanAllColumns &&
+              !block.html.includes("gazette-pdf-embed") &&
+              !block.html.includes("<img") &&
+              !block.html.includes("<table");
+
+            if (canSliceAct) {
+              const parsed = htmlParser.parseFromString(`<div>${block.html}</div>`, "text/html");
+              const root = parsed.body.firstElementChild;
+              const childEls = root ? Array.from(root.children) : [];
+
+              if (childEls.length >= 3) {
+                const probeWrapper = document.createElement("div");
+                measurer.appendChild(probeWrapper);
+
+                let fitCount = 0;
+                for (let c = 0; c < childEls.length; c++) {
+                  const clone = childEls[c].cloneNode(true) as HTMLElement;
+                  probeWrapper.appendChild(clone);
+                  if (hasOverflow()) {
+                    if (clone.parentNode === probeWrapper) {
+                      probeWrapper.removeChild(clone);
+                    }
+                    break;
+                  }
+                  fitCount++;
+                }
+
+                if (probeWrapper.parentNode === measurer) {
+                  measurer.removeChild(probeWrapper);
+                }
+
+                // Só divide o ato entre páginas se couberem pelo menos 2 parágrafos na página atual (evita título órfão)
+                if (fitCount >= 2 && fitCount < childEls.length) {
+                  const part1Html = childEls
+                    .slice(0, fitCount)
+                    .map((el) => el.outerHTML)
+                    .join("\n");
+                  const part2Html = childEls
+                    .slice(fitCount)
+                    .map((el) => el.outerHTML)
+                    .join("\n");
+
+                  currentPage.push({
+                    block,
+                    sliceKey: `${block.id}-s0-${fitCount}`,
+                    sliceHtml: part1Html,
+                    sliceStart: 0,
+                    sliceEnd: fitCount,
+                  });
+                  pages.push(currentPage);
+
+                  const remainderItem: PaginatedItem = {
+                    block,
+                    sliceKey: `${block.id}-s${fitCount}-${childEls.length}`,
+                    sliceHtml: part2Html,
+                    sliceStart: fitCount,
+                    sliceEnd: childEls.length,
+                  };
+                  currentPage = [remainderItem];
+                  measurer.textContent = "";
+                  measurer.appendChild(createMeasurementNodeForBlock(block, part2Html));
+                  continue;
+                }
+              }
+            }
+
+            // Evita deixar cabeçalho de secretaria/categoria ou título curto órfão no fim da página
+            const carried: PaginatedItem[] = [];
             while (
               currentPage.length > 1 &&
               carried.length < 3 &&
-              isShortHeadingBlock(currentPage[currentPage.length - 1])
+              !currentPage[currentPage.length - 1].sliceHtml &&
+              isShortHeadingBlock(currentPage[currentPage.length - 1].block)
             ) {
               const popped = currentPage.pop();
               if (popped) carried.unshift(popped);
             }
 
             pages.push(currentPage);
-            currentPage = [...carried, block];
+            currentPage = [...carried, { block, sliceKey: block.id }];
             measurer.textContent = "";
-            for (const cb of carried) {
-              measurer.appendChild(createMeasurementNodeForBlock(cb));
+            for (const item of carried) {
+              measurer.appendChild(createMeasurementNodeForBlock(item.block, item.sliceHtml));
             }
             measurer.appendChild(node);
           } else {
-            currentPage.push(block);
+            currentPage.push({ block, sliceKey: block.id });
           }
         }
 
@@ -727,8 +830,11 @@ export function A4Preview({
         measurer.textContent = "";
 
         if (!cancelled) {
-          const finalPages = pages.length > 0 ? pages : [blocks];
-          setPaginatedBlocks(finalPages);
+          const finalPages =
+            pages.length > 0
+              ? pages
+              : [blocks.map((block) => ({ block, sliceKey: block.id }))];
+          setPaginatedPages(finalPages);
           const total =
             (settings.includeCover ? 1 : 0) +
             (settings.includeExpediente ? 1 : 0) +
@@ -1103,7 +1209,7 @@ export function A4Preview({
       )}
 
       {/* PÁGINAS DE CONTEÚDO A4 (quebra automática por altura A4: Coluna 1 -> Coluna 2 -> Nova Página) */}
-      {paginatedBlocks.map((pageBlocks, pageIdx) => (
+      {paginatedPages.map((pageItems, pageIdx) => (
         <section
           key={`content-page-${pageIdx}`}
           className="gazette-sheet relative flex h-[297mm] w-[210mm] shrink-0 flex-col overflow-hidden bg-white text-black shadow-[0_12px_40px_rgba(15,23,42,0.16)] print:shadow-none"
@@ -1115,7 +1221,8 @@ export function A4Preview({
           <RunningHeader doc={doc} fontStack={fontStack} />
 
           <div className="gazette-content overflow-hidden" style={contentBoxStyle}>
-            {pageBlocks.map((block) => {
+            {pageItems.map((item) => {
+              const { block } = item;
               const isSelected = selectedBlockId === block.id;
               const selectionRing = isSelected
                 ? "ring-2 ring-primary/60 ring-offset-2 rounded-[2px] print:ring-0"
@@ -1139,7 +1246,7 @@ export function A4Preview({
 
                 return (
                   <div
-                    key={block.id}
+                    key={item.sliceKey}
                     onClick={() => onSelectBlock(block.id)}
                     style={{
                       columnSpan: block.spanAllColumns ? "all" : "none",
@@ -1204,7 +1311,7 @@ export function A4Preview({
 
                 return (
                   <div
-                    key={block.id}
+                    key={item.sliceKey}
                     contentEditable
                     suppressContentEditableWarning
                     onFocus={() => onSelectBlock(block.id)}
@@ -1232,16 +1339,34 @@ export function A4Preview({
                 );
               }
 
+              const effectiveBlock =
+                item.sliceHtml !== undefined
+                  ? { ...block, html: item.sliceHtml }
+                  : block;
+
               return (
                 <EditableActBlock
-                  key={block.id}
-                  block={block}
+                  key={item.sliceKey}
+                  block={effectiveBlock}
                   isSelected={isSelected}
                   zoom={zoom}
                   onSelect={() => onSelectBlock(block.id)}
-                  onChangeHtml={(nextHtml) =>
-                    onUpdateBlock(block.id, { html: nextHtml })
-                  }
+                  onChangeHtml={(nextHtml) => {
+                    if (
+                      item.sliceStart !== undefined &&
+                      item.sliceEnd !== undefined
+                    ) {
+                      const mergedHtml = spliceBlockHtmlSlice(
+                        block.html,
+                        item.sliceStart,
+                        item.sliceEnd,
+                        nextHtml
+                      );
+                      onUpdateBlock(block.id, { html: mergedHtml });
+                    } else {
+                      onUpdateBlock(block.id, { html: nextHtml });
+                    }
+                  }}
                   onResizeImage={(widthPercent) =>
                     onUpdateBlock(block.id, { imageWidthPercent: widthPercent })
                   }
