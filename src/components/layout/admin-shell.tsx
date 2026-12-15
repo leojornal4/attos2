@@ -206,9 +206,41 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
           </div>
         </header>
 
-        <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-6 sm:px-6">
-          {children}
+        <main className="mx-auto w-full max-w-6xl flex-1 px-4 pb-24 pt-6 sm:px-6 lg:pb-8">
+          <div className="animate-page-enter">{children}</div>
         </main>
+
+        {/* Barra inferior estilo app de celular (touch-friendly em mobile/tablet) */}
+        <nav
+          className="fixed inset-x-3 bottom-3 z-30 flex items-center justify-around rounded-2xl border border-zinc-200/90 bg-white/90 px-2 py-1.5 shadow-[0_8px_30px_rgba(15,23,42,0.12)] backdrop-blur-xl lg:hidden print:hidden"
+          aria-label="Navegação rápida mobile"
+        >
+          {[
+            { href: "/admin/dashboard", label: "Início", icon: LayoutDashboard },
+            { href: "/admin/jornais", label: "Jornais", icon: FileText },
+            { href: "/admin/upload", label: "Enviar", icon: Upload },
+            { href: "/admin/pesquisas", label: "BI", icon: Search },
+          ].map((tab) => {
+            const Icon = tab.icon;
+            const active =
+              pathname === tab.href || pathname.startsWith(`${tab.href}/`);
+            return (
+              <Link
+                key={tab.href}
+                href={tab.href}
+                className={cn(
+                  "tactile-press flex min-w-[64px] flex-col items-center gap-0.5 rounded-xl px-3 py-1.5 text-[11px] font-medium",
+                  active
+                    ? "bg-blue-50 text-primary"
+                    : "text-zinc-500 hover:text-zinc-900"
+                )}
+              >
+                <Icon className="h-4 w-4" />
+                <span>{tab.label}</span>
+              </Link>
+            );
+          })}
+        </nav>
       </div>
     </div>
   );

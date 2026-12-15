@@ -424,7 +424,7 @@ export function DashboardOverview() {
                 </button>
 
                 {!isCollapsed && (
-                  <div className="divide-y divide-border/60">
+                  <div className="animate-fade-in divide-y divide-border/60">
                     {group.items.map((edition) => (
                       <div
                         key={edition.id}

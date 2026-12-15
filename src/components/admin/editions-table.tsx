@@ -474,10 +474,10 @@ export function AdminEditionsTable() {
         </div>
       )}
 
-      {/* Modal minimalista de edição */}
+      {/* Modal minimalista de edição com fade-in + scale-in */}
       {editing && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-zinc-950/35 p-4 backdrop-blur-[1px]">
-          <div className="w-full max-w-md rounded-xl border border-border bg-white p-6 shadow-xl">
+        <div className="animate-fade-in fixed inset-0 z-50 flex items-center justify-center bg-zinc-950/35 p-4 backdrop-blur-xs">
+          <div className="animate-scale-in w-full max-w-md rounded-2xl border border-border bg-white p-6 shadow-2xl">
             <div className="mb-4 flex items-center justify-between">
               <h3 className="text-sm font-semibold text-foreground">
                 Editar Edição

@@ -439,10 +439,10 @@ export function PublicEditionsFeed({
             type="button"
             onClick={() => setCategoryFilter("Todos")}
             className={cn(
-              "inline-flex shrink-0 items-center rounded-full px-3.5 py-1.5 text-xs font-medium transition-all",
+              "tactile-press inline-flex shrink-0 items-center rounded-full px-3.5 py-1.5 text-xs font-medium",
               categoryFilter === "Todos"
-                ? "bg-primary text-white shadow-xs"
-                : "border border-zinc-200/90 bg-white text-zinc-600 hover:border-zinc-300 hover:text-zinc-950"
+                ? "bg-primary text-white shadow-[0_2px_10px_-2px_rgba(29,78,216,0.45)]"
+                : "border border-zinc-200/90 bg-white text-zinc-600 shadow-[0_1px_2px_rgba(15,23,42,0.03)] hover:border-zinc-300 hover:text-zinc-950"
             )}
           >
             Todos
@@ -459,10 +459,10 @@ export function PublicEditionsFeed({
                   setCategoryFilter(active ? "Todos" : category)
                 }
                 className={cn(
-                  "inline-flex shrink-0 items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium transition-all",
+                  "tactile-press inline-flex shrink-0 items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium",
                   active
-                    ? "bg-primary text-white shadow-xs"
-                    : "border border-zinc-200/90 bg-white text-zinc-600 hover:border-zinc-300 hover:text-zinc-950"
+                    ? "bg-primary text-white shadow-[0_2px_10px_-2px_rgba(29,78,216,0.45)]"
+                    : "border border-zinc-200/90 bg-white text-zinc-600 shadow-[0_1px_2px_rgba(15,23,42,0.03)] hover:border-zinc-300 hover:text-zinc-950"
                 )}
               >
                 <Icon
@@ -600,9 +600,9 @@ export function PublicEditionsFeed({
                   </div>
                 </div>
 
-                {/* Meses dentro do ano */}
+                {/* Meses dentro do ano com fade-in suave */}
                 {expanded && (
-                  <div className="space-y-6 p-5">
+                  <div className="animate-fade-in space-y-6 p-5">
                     {yearGroup.months.map((monthGroup) => {
                       const monthKey = `${yearGroup.year}-${monthGroup.monthLabel}`;
                       const isMonthCollapsed =
@@ -646,7 +646,7 @@ export function PublicEditionsFeed({
                                 return (
                                   <div
                                     key={edition.id}
-                                    className="group flex flex-col overflow-hidden rounded-2xl border border-zinc-200/80 bg-white transition-all duration-200 hover:-translate-y-1 hover:border-primary/35 hover:shadow-[0_12px_30px_-12px_rgba(29,78,216,0.18)]"
+                                    className="tactile-card group flex flex-col overflow-hidden"
                                   >
                                     <Link
                                       href={buildEditionHref(
