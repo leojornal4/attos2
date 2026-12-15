@@ -573,6 +573,113 @@ export function EditionLayoutEditor() {
     }, 500);
   }
 
+  // Comandos da barra direta sobre a folha A4 (funciona exatamente onde o cursor está!)
+  function getActiveA4EditableContainer(): HTMLElement | null {
+    const sel = window.getSelection();
+    if (!sel || sel.rangeCount === 0) return null;
+    let node: Node | null = sel.anchorNode;
+    while (node) {
+      if (
+        node instanceof HTMLElement &&
+        node.hasAttribute("data-diagramador-block-id")
+      ) {
+        return node;
+      }
+      node = node.parentNode;
+    }
+    return null;
+  }
+
+  function syncActiveA4Container(container: HTMLElement | null) {
+    if (!container) return;
+    const blockId = container.getAttribute("data-diagramador-block-id");
+    if (!blockId) return;
+    updateBlock(blockId, { html: container.innerHTML });
+  }
+
+  function execOnA4(command: string) {
+    const container = getActiveA4EditableContainer();
+    document.execCommand(command, false);
+    syncActiveA4Container(container);
+  }
+
+  function getA4SelectedParagraphs(container: HTMLElement): HTMLElement[] {
+    const sel = window.getSelection();
+    if (!sel || sel.rangeCount === 0) return [];
+    const range = sel.getRangeAt(0);
+    if (!container.contains(range.commonAncestorContainer)) return [];
+
+    const blockTags = new Set(["P", "DIV", "H1", "H2", "H3", "BLOCKQUOTE", "LI"]);
+    const findBlock = (node: Node | null): HTMLElement | null => {
+      let curr: Node | null = node;
+      while (curr && curr !== container) {
+        if (curr instanceof HTMLElement && blockTags.has(curr.tagName)) {
+          return curr;
+        }
+        curr = curr.parentNode;
+      }
+      return null;
+    };
+
+    const startBlock = findBlock(range.startContainer);
+    const endBlock = findBlock(range.endContainer);
+    if (startBlock && endBlock && startBlock === endBlock) {
+      return [startBlock];
+    }
+
+    const hits = Array.from(
+      container.querySelectorAll("p, div, h1, h2, h3, blockquote, li")
+    ).filter(
+      (el): el is HTMLElement => el instanceof HTMLElement && range.intersectsNode(el)
+    );
+    if (hits.length > 0) return hits;
+    return startBlock ? [startBlock] : [];
+  }
+
+  function toggleA4Preamble() {
+    const container = getActiveA4EditableContainer();
+    if (!container) return;
+    const paragraphs = getA4SelectedParagraphs(container);
+    if (paragraphs.length === 0) return;
+
+    const already = paragraphs.every((p) => p.classList.contains("gazette-ementa"));
+    for (const p of paragraphs) {
+      if (already) {
+        p.classList.remove("gazette-ementa");
+        p.style.marginLeft = "";
+      } else {
+        p.classList.add("gazette-ementa");
+        p.style.marginLeft = "";
+      }
+    }
+    syncActiveA4Container(container);
+  }
+
+  function adjustA4Indent(deltaPercent: number) {
+    const container = getActiveA4EditableContainer();
+    if (!container) return;
+    const paragraphs = getA4SelectedParagraphs(container);
+    if (paragraphs.length === 0) return;
+
+    const defaultIndent = doc.settings.ementaIndentPercent ?? 35;
+    for (const p of paragraphs) {
+      const currentInline = parseFloat(p.style.marginLeft);
+      const base = Number.isFinite(currentInline)
+        ? currentInline
+        : p.classList.contains("gazette-ementa")
+        ? defaultIndent
+        : 0;
+      const next = Math.max(0, Math.min(60, Math.round((base + deltaPercent) / 5) * 5));
+      if (next === 0) {
+        p.classList.remove("gazette-ementa");
+        p.style.marginLeft = "";
+      } else {
+        p.style.marginLeft = `${next}%`;
+      }
+    }
+    syncActiveA4Container(container);
+  }
+
   const selectedBlock = doc.blocks.find((b) => b.id === selectedBlockId) ?? null;
 
   return (
@@ -1438,29 +1545,131 @@ export function EditionLayoutEditor() {
           </div>
         </aside>
 
-        {/* Área da Prévia A4 ao vivo */}
-        <div className="relative flex min-h-[75vh] flex-col rounded-2xl border border-zinc-200/80 bg-zinc-100/80 p-4 sm:p-6 print:block print:border-0 print:bg-white print:p-0">
-          {/* Controles de Zoom flutuantes */}
-          <div className="mb-4 flex items-center justify-between gap-2 print:hidden">
-            <span className="text-xs font-medium text-zinc-500">
-              Prévia A4 em tempo real · Clique em qualquer bloco para editar
-            </span>
-            <div className="flex items-center gap-1 rounded-xl border border-zinc-200 bg-white px-2 py-1 shadow-sm">
+        {/* Área da Prévia A4 ao vivo (Edição direta no clique!) */}
+        <div className="relative flex min-h-[75vh] flex-col rounded-2xl border border-zinc-200/80 bg-zinc-100/80 p-4 sm:p-5 print:block print:border-0 print:bg-white print:p-0">
+          {/* Barra flutuante de formatação direta + Zoom */}
+          <div className="sticky top-16 z-20 mb-4 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-zinc-200/90 bg-white/95 px-3 py-2 shadow-sm backdrop-blur-md print:hidden">
+            <div className="flex flex-wrap items-center gap-1">
+              <button
+                type="button"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => execOnA4("bold")}
+                className="rounded-lg p-1.5 text-zinc-700 hover:bg-zinc-100"
+                title="Negrito (no texto selecionado na página)"
+              >
+                <Bold className="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => execOnA4("italic")}
+                className="rounded-lg p-1.5 text-zinc-700 hover:bg-zinc-100"
+                title="Itálico"
+              >
+                <Italic className="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => execOnA4("underline")}
+                className="rounded-lg p-1.5 text-zinc-700 hover:bg-zinc-100"
+                title="Sublinhado"
+              >
+                <Underline className="h-3.5 w-3.5" />
+              </button>
+              <span className="mx-1 h-4 w-px bg-zinc-200" />
+              <button
+                type="button"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => execOnA4("justifyLeft")}
+                className="rounded-lg p-1.5 text-zinc-700 hover:bg-zinc-100"
+                title="Alinhar à esquerda"
+              >
+                <AlignLeft className="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => execOnA4("justifyCenter")}
+                className="rounded-lg p-1.5 text-zinc-700 hover:bg-zinc-100"
+                title="Centralizar"
+              >
+                <AlignCenter className="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => execOnA4("justifyRight")}
+                className="rounded-lg p-1.5 text-zinc-700 hover:bg-zinc-100"
+                title="Alinhar à direita"
+              >
+                <AlignRight className="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => execOnA4("justifyFull")}
+                className="rounded-lg p-1.5 text-zinc-700 hover:bg-zinc-100"
+                title="Justificar"
+              >
+                <AlignJustify className="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => execOnA4("insertUnorderedList")}
+                className="rounded-lg p-1.5 text-zinc-700 hover:bg-zinc-100"
+                title="Lista"
+              >
+                <List className="h-3.5 w-3.5" />
+              </button>
+              <span className="mx-1 h-4 w-px bg-zinc-200" />
+              <button
+                type="button"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={toggleA4Preamble}
+                className="inline-flex items-center gap-1 rounded-lg border border-blue-200 bg-blue-50/90 px-2 py-1 text-[11px] font-semibold text-blue-700 transition hover:bg-blue-100"
+                title="Aplicar/remover Preâmbulo no parágrafo clicado"
+              >
+                <Pilcrow className="h-3 w-3" />
+                Preâmbulo
+              </button>
+              <button
+                type="button"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => adjustA4Indent(-5)}
+                className="rounded-lg p-1.5 text-zinc-700 hover:bg-zinc-100"
+                title="Diminuir recuo (-5%)"
+              >
+                <IndentDecrease className="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => adjustA4Indent(5)}
+                className="rounded-lg p-1.5 text-zinc-700 hover:bg-zinc-100"
+                title="Aumentar recuo (+5%)"
+              >
+                <IndentIncrease className="h-3.5 w-3.5" />
+              </button>
+            </div>
+
+            <div className="flex items-center gap-1 rounded-xl border border-zinc-200 bg-zinc-50 px-1.5 py-0.5">
               <button
                 type="button"
                 onClick={() => setZoom((z) => Math.max(0.45, Number((z - 0.1).toFixed(2))))}
-                className="rounded-lg p-1 text-zinc-600 hover:bg-zinc-100"
+                className="rounded-lg p-1 text-zinc-600 hover:bg-white"
                 title="Diminuir zoom"
               >
                 <ZoomOut className="h-3.5 w-3.5" />
               </button>
-              <span className="min-w-[42px] text-center text-xs font-semibold text-zinc-700">
+              <span className="min-w-[40px] text-center text-xs font-semibold text-zinc-700">
                 {Math.round(zoom * 100)}%
               </span>
               <button
                 type="button"
                 onClick={() => setZoom((z) => Math.min(1.1, Number((z + 0.1).toFixed(2))))}
-                className="rounded-lg p-1 text-zinc-600 hover:bg-zinc-100"
+                className="rounded-lg p-1 text-zinc-600 hover:bg-white"
                 title="Aumentar zoom"
               >
                 <ZoomIn className="h-3.5 w-3.5" />
@@ -1473,10 +1682,8 @@ export function EditionLayoutEditor() {
               doc={doc}
               zoom={zoom}
               selectedBlockId={selectedBlockId}
-              onSelectBlock={(id) => {
-                setSelectedBlockId(id);
-                setActiveTab("blocos");
-              }}
+              onSelectBlock={(id) => setSelectedBlockId(id)}
+              onUpdateBlock={updateBlock}
             />
           </div>
         </div>

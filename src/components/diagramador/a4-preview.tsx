@@ -1,13 +1,61 @@
 "use client";
 
-import type { CSSProperties } from "react";
-import type { DiagramadorDocument } from "@/types/diagramador";
+import { useEffect, useRef, type CSSProperties } from "react";
+import type { DiagramadorBlock, DiagramadorDocument } from "@/types/diagramador";
 
 interface A4PreviewProps {
   doc: DiagramadorDocument;
   zoom: number;
   selectedBlockId: string | null;
   onSelectBlock: (id: string) => void;
+  onUpdateBlock: (id: string, patch: Partial<DiagramadorBlock>) => void;
+}
+
+function EditableActBlock({
+  block,
+  isSelected,
+  onSelect,
+  onChangeHtml,
+}: {
+  block: DiagramadorBlock;
+  isSelected: boolean;
+  onSelect: () => void;
+  onChangeHtml: (nextHtml: string) => void;
+}) {
+  const ref = useRef<HTMLDivElement | null>(null);
+  const lastHtmlRef = useRef<string>(block.html);
+
+  useEffect(() => {
+    if (ref.current && block.html !== lastHtmlRef.current) {
+      ref.current.innerHTML = block.html;
+      lastHtmlRef.current = block.html;
+    }
+  }, [block.html]);
+
+  return (
+    <div
+      ref={ref}
+      data-diagramador-block-id={block.id}
+      contentEditable
+      suppressContentEditableWarning
+      onFocus={onSelect}
+      onClick={onSelect}
+      onInput={(e) => {
+        const updated = e.currentTarget.innerHTML;
+        lastHtmlRef.current = updated;
+        onChangeHtml(updated);
+      }}
+      style={{
+        columnSpan: block.spanAllColumns ? "all" : "none",
+      }}
+      className={`mb-3 cursor-text rounded-[2px] outline-none transition print:ring-0 ${
+        isSelected
+          ? "ring-2 ring-primary/50 ring-offset-2"
+          : "hover:bg-blue-50/25 focus:ring-2 focus:ring-primary/50"
+      }`}
+      dangerouslySetInnerHTML={{ __html: block.html }}
+    />
+  );
 }
 
 function getFontStack(fontFamily: DiagramadorDocument["settings"]["fontFamily"]): string {
@@ -185,6 +233,7 @@ export function A4Preview({
   zoom,
   selectedBlockId,
   onSelectBlock,
+  onUpdateBlock,
 }: A4PreviewProps) {
   const { metadata, settings, expediente, blocks } = doc;
   const fontStack = getFontStack(settings.fontFamily);
@@ -393,13 +442,33 @@ export function A4Preview({
                     breakInside: "avoid",
                     breakAfter: "avoid",
                   }}
-                  className={`mb-2.5 cursor-pointer border-[1.5px] border-black px-2 py-1.5 text-center transition ${selectionRing}`}
+                  className={`mb-2.5 border-[1.5px] border-black px-2 py-1.5 text-center transition ${selectionRing}`}
                 >
-                  <div className="text-[1.02em] font-bold uppercase leading-tight">
+                  <div
+                    contentEditable
+                    suppressContentEditableWarning
+                    onFocus={() => onSelectBlock(block.id)}
+                    onBlur={(e) =>
+                      onUpdateBlock(block.id, {
+                        title: e.currentTarget.textContent?.trim() || "",
+                      })
+                    }
+                    className="cursor-text text-[1.02em] font-bold uppercase leading-tight outline-none"
+                  >
                     {block.title || "PREFEITURA MUNICIPAL"}
                   </div>
-                  {block.subtitle && (
-                    <div className="mt-0.5 text-[0.95em] font-bold uppercase leading-tight">
+                  {block.subtitle !== undefined && block.subtitle !== "" && (
+                    <div
+                      contentEditable
+                      suppressContentEditableWarning
+                      onFocus={() => onSelectBlock(block.id)}
+                      onBlur={(e) =>
+                        onUpdateBlock(block.id, {
+                          subtitle: e.currentTarget.textContent?.trim() || "",
+                        })
+                      }
+                      className="mt-0.5 cursor-text text-[0.95em] font-bold uppercase leading-tight outline-none"
+                    >
                       {block.subtitle}
                     </div>
                   )}
@@ -411,13 +480,21 @@ export function A4Preview({
               return (
                 <div
                   key={block.id}
+                  contentEditable
+                  suppressContentEditableWarning
+                  onFocus={() => onSelectBlock(block.id)}
                   onClick={() => onSelectBlock(block.id)}
+                  onBlur={(e) =>
+                    onUpdateBlock(block.id, {
+                      title: e.currentTarget.textContent?.trim() || "",
+                    })
+                  }
                   style={{
                     columnSpan: block.spanAllColumns ? "all" : "none",
                     breakInside: "avoid",
                     breakAfter: "avoid",
                   }}
-                  className={`mb-2 cursor-pointer border border-black px-2 py-1 text-center text-[0.98em] font-bold uppercase leading-tight transition ${selectionRing}`}
+                  className={`mb-2 cursor-text border border-black px-2 py-1 text-center text-[0.98em] font-bold uppercase leading-tight outline-none transition ${selectionRing}`}
                 >
                   {block.title || "DECRETO"}
                 </div>
@@ -425,14 +502,14 @@ export function A4Preview({
             }
 
             return (
-              <div
+              <EditableActBlock
                 key={block.id}
-                onClick={() => onSelectBlock(block.id)}
-                style={{
-                  columnSpan: block.spanAllColumns ? "all" : "none",
-                }}
-                className={`mb-3 cursor-pointer transition ${selectionRing}`}
-                dangerouslySetInnerHTML={{ __html: block.html }}
+                block={block}
+                isSelected={isSelected}
+                onSelect={() => onSelectBlock(block.id)}
+                onChangeHtml={(nextHtml) =>
+                  onUpdateBlock(block.id, { html: nextHtml })
+                }
               />
             );
           })}
