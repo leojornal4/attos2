@@ -26,6 +26,7 @@ import {
   IndentDecrease,
   IndentIncrease,
   Italic,
+  Keyboard,
   Layers,
   List,
   ListOrdered,
@@ -355,7 +356,9 @@ export function EditionLayoutEditor() {
   const [projectsList, setProjectsList] = useState<DiagramadorProjectSummary[]>([]);
   const [saveState, setSaveState] = useState<"idle" | "saving" | "saved" | "error">("idle");
   const [lastSavedTime, setLastSavedTime] = useState<string | null>(null);
-  const [projectModalOpen, setProjectModalOpen] = useState<"list" | "new" | null>(null);
+  const [projectModalOpen, setProjectModalOpen] = useState<"list" | "new" | "shortcuts" | null>(
+    null
+  );
   const [newProjectNameInput, setNewProjectNameInput] = useState("");
   const [newProjectEditionInput, setNewProjectEditionInput] = useState("");
   const [hasSavedTemplate, setHasSavedTemplate] = useState(false);
@@ -1541,6 +1544,105 @@ export function EditionLayoutEditor() {
     syncActiveA4Container(container);
   }
 
+  // Atalhos de teclado estilo Word / InDesign (Ctrl+B, Ctrl+I, Ctrl+U, Ctrl+S, Ctrl+Enter, etc.)
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const mod = e.ctrlKey || e.metaKey;
+      if (!mod) return;
+
+      const key = e.key.toLowerCase();
+
+      // Ctrl + S -> Salvar projeto agora (funciona em qualquer lugar do Diagramador)
+      if (key === "s") {
+        e.preventDefault();
+        void persistCurrentProject(false);
+        return;
+      }
+
+      // Os atalhos abaixo só atuam quando o cursor está dentro da folha A4 editável
+      const container = getActiveA4EditableContainer();
+      if (!container) return;
+
+      if (key === "b" && !e.shiftKey) {
+        e.preventDefault();
+        execOnA4("bold");
+        return;
+      }
+      if (key === "i" && !e.shiftKey) {
+        e.preventDefault();
+        execOnA4("italic");
+        return;
+      }
+      if (key === "u" && !e.shiftKey) {
+        e.preventDefault();
+        execOnA4("underline");
+        return;
+      }
+      if (key === "j") {
+        e.preventDefault();
+        execOnA4("justifyFull");
+        return;
+      }
+      if (key === "e") {
+        e.preventDefault();
+        execOnA4("justifyCenter");
+        return;
+      }
+      if (e.shiftKey && key === "l") {
+        e.preventDefault();
+        execOnA4("justifyLeft");
+        return;
+      }
+      if (e.shiftKey && key === "r") {
+        e.preventDefault();
+        execOnA4("justifyRight");
+        return;
+      }
+      if (e.shiftKey && key === "p") {
+        e.preventDefault();
+        toggleA4Preamble();
+        return;
+      }
+      if (e.key === "]") {
+        e.preventDefault();
+        adjustA4Indent(5);
+        return;
+      }
+      if (e.key === "[") {
+        e.preventDefault();
+        adjustA4Indent(-5);
+        return;
+      }
+      if (e.shiftKey && (e.key === ">" || e.key === ".")) {
+        e.preventDefault();
+        adjustSelectionFontSize(0.5);
+        return;
+      }
+      if (e.shiftKey && (e.key === "<" || e.key === ",")) {
+        e.preventDefault();
+        adjustSelectionFontSize(-0.5);
+        return;
+      }
+      if (e.key === "Enter" && selectedBlockId) {
+        e.preventDefault();
+        const curr = doc.blocks.find((b) => b.id === selectedBlockId);
+        if (curr) {
+          const nextVal = !curr.pageBreakBefore;
+          updateBlock(curr.id, { pageBreakBefore: nextVal });
+          flashStatus(
+            nextVal
+              ? "Bloco movido para o topo da próxima página A4 (Ctrl+Enter)."
+              : "Quebra de página removida deste bloco."
+          );
+        }
+      }
+    };
+
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [doc, projectId, projectName, selectedBlockId]);
+
   const selectedBlock = doc.blocks.find((b) => b.id === selectedBlockId) ?? null;
 
   return (
@@ -1739,6 +1841,8 @@ export function EditionLayoutEditor() {
               <h3 className="text-sm font-semibold text-zinc-900">
                 {projectModalOpen === "new"
                   ? "Iniciar Novo Projeto"
+                  : projectModalOpen === "shortcuts"
+                  ? "Atalhos de Teclado"
                   : "Projetos Salvos (Retomar Trabalho)"}
               </h3>
               <button
@@ -1751,7 +1855,34 @@ export function EditionLayoutEditor() {
               </button>
             </div>
 
-            {projectModalOpen === "new" ? (
+            {projectModalOpen === "shortcuts" ? (
+              <div className="space-y-1.5 text-xs">
+                {[
+                  ["Ctrl + B", "Negrito"],
+                  ["Ctrl + I", "Itálico"],
+                  ["Ctrl + U", "Sublinhado"],
+                  ["Ctrl + J", "Justificar parágrafo"],
+                  ["Ctrl + E", "Centralizar parágrafo"],
+                  ["Ctrl + Shift + L / R", "Alinhar à esquerda / direita"],
+                  ["Ctrl + Shift + P", "Aplicar/remover Preâmbulo (Ementa)"],
+                  ["Ctrl + ]  /  Ctrl + [", "Aumentar / diminuir recuo"],
+                  ["Ctrl + Shift + > / <", "Aumentar / diminuir fonte da seleção"],
+                  ["Ctrl + Enter", "Quebra de página (Nova Pág.)"],
+                  ["Ctrl + S", "Salvar projeto agora"],
+                  ["Ctrl + \\", "Recolher / expandir barra lateral"],
+                ].map(([keys, desc]) => (
+                  <div
+                    key={keys}
+                    className="flex items-center justify-between rounded-lg border border-zinc-100 bg-zinc-50/70 px-2.5 py-1.5"
+                  >
+                    <span className="text-zinc-700">{desc}</span>
+                    <kbd className="rounded-md border border-zinc-200 bg-white px-1.5 py-0.5 font-mono text-[10.5px] font-semibold text-zinc-800 shadow-xs">
+                      {keys}
+                    </kbd>
+                  </div>
+                ))}
+              </div>
+            ) : projectModalOpen === "new" ? (
               <div className="space-y-3">
                 <p className="text-xs text-muted-foreground">
                   Seu projeto atual será salvo automaticamente antes de iniciar o novo.
@@ -3352,7 +3483,7 @@ export function EditionLayoutEditor() {
                 onMouseDown={(e) => e.preventDefault()}
                 onClick={() => execOnA4("bold")}
                 className="rounded-lg p-1.5 text-zinc-700 hover:bg-zinc-100"
-                title="Negrito (no texto selecionado na página)"
+                title="Negrito (Ctrl + B)"
               >
                 <Bold className="h-3.5 w-3.5" />
               </button>
@@ -3361,7 +3492,7 @@ export function EditionLayoutEditor() {
                 onMouseDown={(e) => e.preventDefault()}
                 onClick={() => execOnA4("italic")}
                 className="rounded-lg p-1.5 text-zinc-700 hover:bg-zinc-100"
-                title="Itálico"
+                title="Itálico (Ctrl + I)"
               >
                 <Italic className="h-3.5 w-3.5" />
               </button>
@@ -3370,7 +3501,7 @@ export function EditionLayoutEditor() {
                 onMouseDown={(e) => e.preventDefault()}
                 onClick={() => execOnA4("underline")}
                 className="rounded-lg p-1.5 text-zinc-700 hover:bg-zinc-100"
-                title="Sublinhado"
+                title="Sublinhado (Ctrl + U)"
               >
                 <Underline className="h-3.5 w-3.5" />
               </button>
@@ -3629,6 +3760,15 @@ export function EditionLayoutEditor() {
             </div>
 
             <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setProjectModalOpen("shortcuts")}
+                className="inline-flex items-center gap-1 rounded-lg border border-zinc-200 bg-zinc-50 px-2 py-1 text-[11px] font-medium text-zinc-600 transition hover:bg-white hover:text-zinc-900"
+                title="Ver lista de atalhos de teclado"
+              >
+                <Keyboard className="h-3 w-3" />
+                <span className="hidden sm:inline">Atalhos</span>
+              </button>
               <Badge variant="secondary" className="hidden sm:inline-flex">
                 {totalPagesCount} {totalPagesCount === 1 ? "pág. A4" : "págs. A4"}
               </Badge>
