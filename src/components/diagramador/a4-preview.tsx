@@ -537,33 +537,69 @@ function RunningFooter({
   );
 }
 
-function renderFormattedExpedienteLines(text: string, mode: "roles" | "colon" | "expediente" | "ouvidoria") {
+const EXEC_ROLE_LINE_REGEX =
+  /^(Prefeit[oa]\b|Vice-Prefeit[oa]\b|Procurador|Controlador|Secret[áa]ri[oa]\b|Subsecret[áa]ri[oa]\b|Presidente\b|Procon\b|Diretor|Ouvidor|Chefe\b|Coordenador|Superintendente)/i;
+
+interface ExecRoleEntry {
+  roleLines: string[];
+  nameLines: string[];
+}
+
+function parseExecutiveRoles(text: string): ExecRoleEntry[] {
+  const rawLines = text
+    .split("\n")
+    .map((l) => l.trim())
+    .filter((l) => l.length > 0);
+
+  const entries: ExecRoleEntry[] = [];
+  let current: ExecRoleEntry | null = null;
+
+  for (const line of rawLines) {
+    if (EXEC_ROLE_LINE_REGEX.test(line)) {
+      if (current) entries.push(current);
+      current = { roleLines: [line], nameLines: [] };
+    } else if (!current) {
+      current = { roleLines: [line], nameLines: [] };
+    } else if (
+      current.nameLines.length === 0 &&
+      /^(Inova[çc][ãa]o|do Clima|Defesa Civil|e\s+|de\s+|da\s+|do\s+)/i.test(line)
+    ) {
+      // Continuação do nome de uma secretaria longa (ex.: "Inovação e Comunicação", "do Clima e Bem Estar Animal", "Defesa Civil e Trânsito")
+      current.roleLines.push(line);
+    } else {
+      current.nameLines.push(line);
+    }
+  }
+
+  if (current) entries.push(current);
+  return entries;
+}
+
+function renderExecutiveEntries(entries: ExecRoleEntry[]) {
+  return entries.map((entry, idx) => (
+    <div key={idx} className="mb-1.5 leading-[1.16]">
+      <div className="font-bold text-black">{entry.roleLines.join(" ")}</div>
+      {entry.nameLines.map((nLine, nIdx) => (
+        <div key={nIdx} className="font-normal text-black/90">
+          {nLine}
+        </div>
+      ))}
+    </div>
+  ));
+}
+
+function renderFormattedExpedienteLines(
+  text: string,
+  mode: "colon" | "expediente" | "ouvidoria"
+) {
   const blocks = text.split(/\n{2,}/);
   return blocks.map((block, bIdx) => {
     const lines = block.split("\n").filter((l) => l.trim().length > 0);
     if (lines.length === 0) return null;
 
-    if (mode === "roles") {
-      return (
-        <div key={bIdx} className="mb-1.5 break-inside-avoid">
-          {lines.map((line, lIdx) => {
-            const isRoleLine = lIdx === 0;
-            return (
-              <div
-                key={lIdx}
-                className={isRoleLine ? "font-bold text-black" : "font-normal text-black/90"}
-              >
-                {line}
-              </div>
-            );
-          })}
-        </div>
-      );
-    }
-
     if (mode === "colon") {
       return (
-        <div key={bIdx} className="mb-1.5 break-inside-avoid">
+        <div key={bIdx} className="mb-1.5">
           {lines.map((line, lIdx) => {
             const trimmed = line.trim();
             if (/^(MESA DIRETORA|PLEN[ÁA]RIO)$/i.test(trimmed)) {
@@ -592,7 +628,7 @@ function renderFormattedExpedienteLines(text: string, mode: "roles" | "colon" | 
 
     if (mode === "ouvidoria") {
       return (
-        <div key={bIdx} className="mb-1 break-inside-avoid">
+        <div key={bIdx} className="mb-1">
           {lines.map((line, lIdx) => {
             const isBold = /^Ouvidor/i.test(line.trim());
             return (
@@ -607,7 +643,7 @@ function renderFormattedExpedienteLines(text: string, mode: "roles" | "colon" | 
 
     // expediente
     return (
-      <div key={bIdx} className="mb-1.5 break-inside-avoid">
+      <div key={bIdx} className="mb-1.5">
         {lines.map((line, lIdx) => {
           const isBold =
             /^(Jornal Oficial|Dispon[íi]vel para download|Secretaria Municipal)/i.test(
@@ -1207,104 +1243,107 @@ export function A4Preview({
             </span>
           </div>
 
-          {/* Fluxo em 2 colunas balanceadas exatamente como no modelo 1550.pdf */}
-          <div
-            className="flex-1 overflow-hidden text-center leading-[1.18]"
-            style={{
-              fontSize: `${settings.expedienteBodySizePt ?? 7.6}pt`,
-              columnCount: 2,
-              columnGap: "10mm",
-              columnFill: "auto",
-            }}
-          >
-            {/* Poder Executivo Municipal */}
-            <h2 className="mb-2 text-[8.5pt] font-extrabold uppercase tracking-wide text-black">
-              PODER EXECUTIVO MUNICIPAL
-            </h2>
-            <div
-              key={`exp-exec-${expediente.executivo.length}`}
-              contentEditable
-              suppressContentEditableWarning
-              onBlur={(e) =>
-                onUpdateExpediente({
-                  executivo: e.currentTarget.innerText.trim(),
-                })
-              }
-              className="mb-3 cursor-text rounded p-0.5 text-black/95 outline-none transition hover:bg-blue-50/40 focus:bg-blue-50/50 focus:ring-1 focus:ring-primary/50 print:hover:bg-transparent"
-              title="Clique para editar o Poder Executivo diretamente"
-            >
-              {renderFormattedExpedienteLines(expediente.executivo, "roles")}
-            </div>
+          {/* Grade fixa em 2 colunas (idêntica ao 1550.pdf — nunca deixa coluna vazia nem corta Expediente/Ouvidoria) */}
+          {(() => {
+            const execEntries = parseExecutiveRoles(expediente.executivo);
+            // Coluna esquerda comporta ~23 cargos (Prefeito até Assistência Social); o restante vai para o topo da direita
+            const splitAt = execEntries.length > 23 ? 23 : execEntries.length;
+            const leftExec = execEntries.slice(0, splitAt);
+            const rightExec = execEntries.slice(splitAt);
 
-            {/* Poder Legislativo Municipal */}
-            <div className="mb-3 break-inside-avoid">
-              <h2 className="mb-1 text-[8.5pt] font-extrabold uppercase tracking-wide text-black">
-                PODER LEGISLATIVO MUNICIPAL
-              </h2>
+            return (
               <div
-                key={`exp-leg-${expediente.legislativo.length}`}
-                contentEditable
-                suppressContentEditableWarning
-                onBlur={(e) =>
-                  onUpdateExpediente({
-                    legislativo: e.currentTarget.innerText.trim(),
-                  })
-                }
-                className="cursor-text rounded p-0.5 text-black/95 outline-none transition hover:bg-blue-50/40 focus:bg-blue-50/50 focus:ring-1 focus:ring-primary/50 print:hover:bg-transparent"
-                title="Clique para editar o Poder Legislativo diretamente"
+                className="grid flex-1 grid-cols-2 gap-x-8 overflow-hidden text-center leading-[1.16]"
+                style={{ fontSize: `${settings.expedienteBodySizePt ?? 7.6}pt` }}
               >
-                {renderFormattedExpedienteLines(expediente.legislativo, "colon")}
-              </div>
-            </div>
+                {/* Coluna Esquerda: Poder Executivo Municipal */}
+                <div className="flex flex-col">
+                  <h2 className="mb-2 text-[8.5pt] font-extrabold uppercase tracking-wide text-black">
+                    PODER EXECUTIVO MUNICIPAL
+                  </h2>
+                  <div>{renderExecutiveEntries(leftExec)}</div>
+                </div>
 
-            {/* Caixa cinza clara do Expediente (fiel ao 1550.pdf) */}
-            <div
-              className="mb-3 break-inside-avoid bg-zinc-100 px-3 py-2.5"
-              style={{
-                WebkitPrintColorAdjust: "exact",
-                printColorAdjust: "exact",
-              }}
-            >
-              <h2 className="mb-1 text-[8.5pt] font-extrabold uppercase tracking-wide text-black">
-                EXPEDIENTE
-              </h2>
-              <div
-                key={`exp-main-${expediente.expediente.length}`}
-                contentEditable
-                suppressContentEditableWarning
-                onBlur={(e) =>
-                  onUpdateExpediente({
-                    expediente: e.currentTarget.innerText.trim(),
-                  })
-                }
-                className="cursor-text rounded p-0.5 text-black/95 outline-none transition hover:bg-white/60 focus:bg-white/80 focus:ring-1 focus:ring-primary/50 print:hover:bg-transparent"
-                title="Clique para editar o Expediente diretamente"
-              >
-                {renderFormattedExpedienteLines(expediente.expediente, "expediente")}
-              </div>
-            </div>
+                {/* Coluna Direita: Continuação do Executivo + Legislativo + Expediente (cinza) + Ouvidoria */}
+                <div className="flex flex-col justify-between">
+                  <div>
+                    {rightExec.length > 0 && (
+                      <div className="mb-2.5">{renderExecutiveEntries(rightExec)}</div>
+                    )}
 
-            {/* Ouvidoria */}
-            <div className="break-inside-avoid">
-              <h2 className="mb-1 text-[8.5pt] font-extrabold uppercase tracking-wide text-black">
-                OUVIDORIA
-              </h2>
-              <div
-                key={`exp-ouv-${expediente.ouvidoria.length}`}
-                contentEditable
-                suppressContentEditableWarning
-                onBlur={(e) =>
-                  onUpdateExpediente({
-                    ouvidoria: e.currentTarget.innerText.trim(),
-                  })
-                }
-                className="cursor-text rounded p-0.5 text-black/95 outline-none transition hover:bg-blue-50/40 focus:bg-blue-50/50 focus:ring-1 focus:ring-primary/50 print:hover:bg-transparent"
-                title="Clique para editar a Ouvidoria diretamente"
-              >
-                {renderFormattedExpedienteLines(expediente.ouvidoria, "ouvidoria")}
+                    {/* Poder Legislativo Municipal */}
+                    <div className="mb-2.5">
+                      <h2 className="mb-1 text-[8.5pt] font-extrabold uppercase tracking-wide text-black">
+                        PODER LEGISLATIVO MUNICIPAL
+                      </h2>
+                      <div
+                        key={`exp-leg-${expediente.legislativo.length}`}
+                        contentEditable
+                        suppressContentEditableWarning
+                        onBlur={(e) =>
+                          onUpdateExpediente({
+                            legislativo: e.currentTarget.innerText.trim(),
+                          })
+                        }
+                        className="cursor-text rounded p-0.5 text-black/95 outline-none transition hover:bg-blue-50/40 focus:bg-blue-50/50 focus:ring-1 focus:ring-primary/50 print:hover:bg-transparent"
+                        title="Clique para editar o Poder Legislativo diretamente"
+                      >
+                        {renderFormattedExpedienteLines(expediente.legislativo, "colon")}
+                      </div>
+                    </div>
+
+                    {/* Caixa cinza clara do Expediente (fiel ao 1550.pdf) */}
+                    <div
+                      className="mb-2.5 bg-zinc-100 px-3 py-2"
+                      style={{
+                        WebkitPrintColorAdjust: "exact",
+                        printColorAdjust: "exact",
+                      }}
+                    >
+                      <h2 className="mb-1 text-[8.5pt] font-extrabold uppercase tracking-wide text-black">
+                        EXPEDIENTE
+                      </h2>
+                      <div
+                        key={`exp-main-${expediente.expediente.length}`}
+                        contentEditable
+                        suppressContentEditableWarning
+                        onBlur={(e) =>
+                          onUpdateExpediente({
+                            expediente: e.currentTarget.innerText.trim(),
+                          })
+                        }
+                        className="cursor-text rounded p-0.5 text-black/95 outline-none transition hover:bg-white/60 focus:bg-white/80 focus:ring-1 focus:ring-primary/50 print:hover:bg-transparent"
+                        title="Clique para editar o Expediente diretamente"
+                      >
+                        {renderFormattedExpedienteLines(expediente.expediente, "expediente")}
+                      </div>
+                    </div>
+
+                    {/* Ouvidoria */}
+                    <div>
+                      <h2 className="mb-1 text-[8.5pt] font-extrabold uppercase tracking-wide text-black">
+                        OUVIDORIA
+                      </h2>
+                      <div
+                        key={`exp-ouv-${expediente.ouvidoria.length}`}
+                        contentEditable
+                        suppressContentEditableWarning
+                        onBlur={(e) =>
+                          onUpdateExpediente({
+                            ouvidoria: e.currentTarget.innerText.trim(),
+                          })
+                        }
+                        className="cursor-text rounded p-0.5 text-black/95 outline-none transition hover:bg-blue-50/40 focus:bg-blue-50/50 focus:ring-1 focus:ring-primary/50 print:hover:bg-transparent"
+                        title="Clique para editar a Ouvidoria diretamente"
+                      >
+                        {renderFormattedExpedienteLines(expediente.ouvidoria, "ouvidoria")}
+                      </div>
+                    </div>
+                  </div>
+                </div>
               </div>
-            </div>
-          </div>
+            );
+          })()}
 
           <RunningFooter
             doc={doc}
