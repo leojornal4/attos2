@@ -430,25 +430,219 @@ export async function renderPdfPagesAsImages(
 }
 
 /**
- * Desembrulha divs genéricas (vindas do Word ou contentEditable) e devolve os elementos reais de fluxo
+ * Desembrulha divs genéricas e listas multinível do Word (<li> com <ol>/<ul>/<table>/<p> aninhados)
+ * em elementos de fluxo independentes preservando a numeração exata (start="N"), para que o
+ * paginador A4 preencha 100% de cada coluna sem deixar blocos gigantes e espaços em branco.
  */
 function flattenFlowElements(container: Element): Element[] {
+  const doc = container.ownerDocument;
   const out: Element[] = [];
+
   for (const child of Array.from(container.children)) {
     const tag = child.tagName.toLowerCase();
+
     if (tag === "div" && !child.classList.contains("gazette-pdf-embed")) {
       if (child.children.length > 0) {
         out.push(...flattenFlowElements(child));
       } else if ((child.textContent || "").trim()) {
-        const p = container.ownerDocument.createElement("p");
+        const p = doc.createElement("p");
         p.innerHTML = child.innerHTML;
         out.push(p);
       }
       continue;
     }
+
+    if (tag === "ol" || tag === "ul") {
+      const listItems = Array.from(child.children).filter(
+        (el) => el.tagName.toLowerCase() === "li"
+      );
+      const isLiComplex = (li: Element) => {
+        if (li.querySelector("ol, ul, table")) return true;
+        if (li.querySelectorAll("br").length >= 3) return true;
+        const blockChildren = Array.from(li.children).filter((c) =>
+          ["p", "div", "blockquote"].includes(c.tagName.toLowerCase())
+        );
+        return blockChildren.length >= 2;
+      };
+
+      const hasComplexLi = listItems.some(isLiComplex);
+
+      if (!hasComplexLi) {
+        out.push(child);
+        continue;
+      }
+
+      let currentNum =
+        tag === "ol"
+          ? Math.max(1, parseInt(child.getAttribute("start") || "1", 10) || 1)
+          : 1;
+
+      let simpleBuffer: Element[] = [];
+      let bufferStart = currentNum;
+
+      const flushSimpleBuffer = () => {
+        if (simpleBuffer.length === 0) return;
+        const newList = doc.createElement(tag);
+        Array.from(child.attributes).forEach((attr) =>
+          newList.setAttribute(attr.name, attr.value)
+        );
+        if (tag === "ol") {
+          if (bufferStart > 1) newList.setAttribute("start", String(bufferStart));
+          else newList.removeAttribute("start");
+        }
+        simpleBuffer.forEach((li) => newList.appendChild(li.cloneNode(true)));
+        out.push(newList);
+        simpleBuffer = [];
+      };
+
+      for (const li of listItems) {
+        const isComplex = isLiComplex(li);
+
+        if (!isComplex) {
+          if (simpleBuffer.length === 0) bufferStart = currentNum;
+          simpleBuffer.push(li);
+          currentNum++;
+          continue;
+        }
+
+        flushSimpleBuffer();
+
+        // Se o <li> é complexo apenas por ter 3+ <br> (ex.: incisos I..VI num único item), separa a 1ª linha no <li> e o restante em <p>
+        if (
+          !li.querySelector("ol, ul, table") &&
+          li.querySelectorAll("br").length >= 3 &&
+          Array.from(li.children).filter((c) =>
+            ["p", "div", "blockquote"].includes(c.tagName.toLowerCase())
+          ).length < 2
+        ) {
+          const segments = li.innerHTML
+            .split(/<br\s*\/?>/i)
+            .map((s) => s.trim())
+            .filter(Boolean);
+          if (segments.length >= 2) {
+            const singleList = doc.createElement(tag);
+            Array.from(child.attributes).forEach((attr) =>
+              singleList.setAttribute(attr.name, attr.value)
+            );
+            if (tag === "ol") {
+              if (currentNum > 1) singleList.setAttribute("start", String(currentNum));
+              else singleList.removeAttribute("start");
+            }
+            const firstLi = doc.createElement("li");
+            firstLi.innerHTML = segments[0];
+            singleList.appendChild(firstLi);
+            out.push(singleList);
+
+            for (const seg of segments.slice(1)) {
+              const p = doc.createElement("p");
+              p.innerHTML = seg;
+              out.push(p);
+            }
+            currentNum++;
+            continue;
+          }
+        }
+
+        // Separa o cabeçalho/primeiro bloco do <li> dos filhos aninhados (<ol>, <ul>, <table>, <p> extras)
+        const leadNodes: Node[] = [];
+        const trailingBlocks: Element[] = [];
+        let seenFirstBlock = false;
+
+        for (const node of Array.from(li.childNodes)) {
+          if (node.nodeType === Node.ELEMENT_NODE) {
+            const el = node as Element;
+            const elTag = el.tagName.toLowerCase();
+            if (elTag === "ol" || elTag === "ul" || elTag === "table") {
+              trailingBlocks.push(el);
+              seenFirstBlock = true;
+              continue;
+            }
+            if (elTag === "p" || elTag === "div" || elTag === "blockquote") {
+              if (!seenFirstBlock && leadNodes.length === 0) {
+                leadNodes.push(el);
+                seenFirstBlock = true;
+              } else {
+                trailingBlocks.push(el);
+              }
+              continue;
+            }
+          }
+          if (!seenFirstBlock) {
+            leadNodes.push(node);
+          } else if (
+            node.nodeType === Node.TEXT_NODE &&
+            (node.textContent || "").trim()
+          ) {
+            const p = doc.createElement("p");
+            p.textContent = (node.textContent || "").trim();
+            trailingBlocks.push(p);
+          }
+        }
+
+        const hasLeadText = leadNodes.some((n) => (n.textContent || "").trim().length > 0);
+        if (hasLeadText) {
+          const singleList = doc.createElement(tag);
+          Array.from(child.attributes).forEach((attr) =>
+            singleList.setAttribute(attr.name, attr.value)
+          );
+          if (tag === "ol") {
+            if (currentNum > 1) singleList.setAttribute("start", String(currentNum));
+            else singleList.removeAttribute("start");
+          }
+          const newLi = doc.createElement("li");
+          leadNodes.forEach((n) => newLi.appendChild(n.cloneNode(true)));
+          singleList.appendChild(newLi);
+          out.push(singleList);
+        }
+
+        // Promove cada bloco aninhado (sub-listas, tabelas, parágrafos extras) para o nível de fluxo
+        if (trailingBlocks.length > 0) {
+          const tempWrap = doc.createElement("div");
+          trailingBlocks.forEach((el) => tempWrap.appendChild(el.cloneNode(true)));
+          out.push(...flattenFlowElements(tempWrap));
+        }
+
+        currentNum++;
+      }
+
+      flushSimpleBuffer();
+      continue;
+    }
+
+    // Parágrafos gigantes com 3+ quebras <br> (ex.: incisos I..VI ou linhas de formulário) -> quebra em <p> independentes
+    if (tag === "p" && child.querySelectorAll("br").length >= 3) {
+      const segments = child.innerHTML.split(/<br\s*\/?>/i);
+      for (const seg of segments) {
+        const cleanSeg = seg.trim();
+        if (!cleanSeg) continue;
+        const p = doc.createElement("p");
+        Array.from(child.attributes).forEach((attr) =>
+          p.setAttribute(attr.name, attr.value)
+        );
+        p.innerHTML = cleanSeg;
+        out.push(p);
+      }
+      continue;
+    }
+
     out.push(child);
   }
   return out;
+}
+
+/**
+ * Converte HTML com divs/listas multinível aninhadas em HTML plano e continuamente paginável.
+ */
+export function flattenFlowableHtml(html: string): string {
+  if (typeof window === "undefined" || !html.trim()) return html;
+  if (html.includes("gazette-pdf-embed")) return html;
+  const parser = new DOMParser();
+  const parsed = parser.parseFromString(`<div>${html}</div>`, "text/html");
+  const root = parsed.body.firstElementChild;
+  if (!root) return html;
+  const flat = flattenFlowElements(root);
+  if (flat.length === 0) return html;
+  return flat.map((el) => el.outerHTML).join("\n");
 }
 
 /**

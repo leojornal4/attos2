@@ -62,6 +62,7 @@ import { Progress } from "@/components/ui/progress";
 import { A4Preview } from "@/components/diagramador/a4-preview";
 import {
   applySmartAutoFormat,
+  flattenFlowableHtml,
   importPdfFileForLayout,
   importWordFile,
   renderPdfPagesAsImages,
@@ -1557,6 +1558,8 @@ export function EditionLayoutEditor() {
           !block.html.includes("gazette-pdf-embed") &&
           !block.html.includes("<img");
 
+        const flatHtml = isFlowableContent ? flattenFlowableHtml(block.html) : block.html;
+
         const last = merged[merged.length - 1];
         const lastIsFlowable =
           last &&
@@ -1566,9 +1569,9 @@ export function EditionLayoutEditor() {
           !last.html.includes("<img");
 
         if (isFlowableContent && lastIsFlowable) {
-          last.html = `${last.html}\n${block.html}`;
+          last.html = `${last.html}\n${flatHtml}`;
         } else {
-          merged.push(block);
+          merged.push(isFlowableContent ? { ...block, html: flatHtml } : block);
         }
       }
       return { ...prev, blocks: merged };

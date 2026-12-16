@@ -108,6 +108,14 @@
   word-wrap: break-word;
 }
 
+.gazette-content p,
+.gazette-content li,
+.gazette-content div {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
 .gazette-content,
 .gazette-content p,
 .gazette-content li,
