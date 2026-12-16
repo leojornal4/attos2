@@ -37,6 +37,7 @@ import {
   Pilcrow,
   Plus,
   RectangleVertical,
+  Redo2,
   RotateCcw,
   Save,
   SeparatorHorizontal,
@@ -44,6 +45,7 @@ import {
   Table2,
   Trash2,
   Underline,
+  Undo2,
   Wand2,
   X,
   ZoomIn,
@@ -349,7 +351,85 @@ function RichBlockEditor({
 }
 
 export function EditionLayoutEditor() {
-  const [doc, setDoc] = useState<DiagramadorDocument>(() => createDefaultDocument());
+  const [doc, rawSetDoc] = useState<DiagramadorDocument>(() => createDefaultDocument());
+  const undoStackRef = useRef<DiagramadorDocument[]>([]);
+  const redoStackRef = useRef<DiagramadorDocument[]>([]);
+  const lastHistoryPushAtRef = useRef<number>(0);
+  const [historyCounts, setHistoryCounts] = useState({ undo: 0, redo: 0 });
+
+  function syncHistoryCounts() {
+    setHistoryCounts({
+      undo: undoStackRef.current.length,
+      redo: redoStackRef.current.length,
+    });
+  }
+
+  function resetHistory() {
+    undoStackRef.current = [];
+    redoStackRef.current = [];
+    lastHistoryPushAtRef.current = 0;
+    syncHistoryCounts();
+  }
+
+  // Wrapper de setDoc que registra automaticamente snapshots para Ctrl+Z / Ctrl+Y em qualquer alteração
+  function setDoc(
+    updater:
+      | DiagramadorDocument
+      | ((prev: DiagramadorDocument) => DiagramadorDocument)
+  ) {
+    rawSetDoc((prev) => {
+      const next = typeof updater === "function" ? updater(prev) : updater;
+      if (next === prev) return prev;
+
+      const now = Date.now();
+      // Agrupa digitações contínuas em até 650ms num único passo de Desfazer
+      if (
+        undoStackRef.current.length === 0 ||
+        now - lastHistoryPushAtRef.current > 650
+      ) {
+        undoStackRef.current.push(prev);
+        if (undoStackRef.current.length > 40) {
+          undoStackRef.current.shift();
+        }
+        lastHistoryPushAtRef.current = now;
+      }
+      redoStackRef.current = [];
+      syncHistoryCounts();
+      return next;
+    });
+  }
+
+  function handleUndo() {
+    if (undoStackRef.current.length === 0) return;
+    const previous = undoStackRef.current.pop();
+    if (!previous) return;
+    rawSetDoc((current) => {
+      redoStackRef.current.push(current);
+      if (redoStackRef.current.length > 40) {
+        redoStackRef.current.shift();
+      }
+      return previous;
+    });
+    lastHistoryPushAtRef.current = 0;
+    syncHistoryCounts();
+    flashStatus("Alteração desfeita (Ctrl+Z).");
+  }
+
+  function handleRedo() {
+    if (redoStackRef.current.length === 0) return;
+    const nextDoc = redoStackRef.current.pop();
+    if (!nextDoc) return;
+    rawSetDoc((current) => {
+      undoStackRef.current.push(current);
+      if (undoStackRef.current.length > 40) {
+        undoStackRef.current.shift();
+      }
+      return nextDoc;
+    });
+    lastHistoryPushAtRef.current = 0;
+    syncHistoryCounts();
+    flashStatus("Alteração refeita (Ctrl+Y).");
+  }
   const [projectId, setProjectId] = useState<string>(() => createProjectId());
   const [projectName, setProjectName] = useState<string>("Edição nº 1.551");
   const [projectCreatedAt, setProjectCreatedAt] = useState<string>(() =>
@@ -478,7 +558,8 @@ export function EditionLayoutEditor() {
             setProjectId(loaded.id);
             setProjectName(loaded.name);
             setProjectCreatedAt(loaded.createdAt);
-            setDoc(normalizedDoc);
+            rawSetDoc(normalizedDoc);
+            resetHistory();
             setSelectedBlockId(normalizedDoc.blocks[0]?.id ?? null);
             setLastSavedTime(formatTimeHHMM(loaded.updatedAt));
             setSaveState("saved");
@@ -514,7 +595,8 @@ export function EditionLayoutEditor() {
             setProjectId(newId);
             setProjectName(initialName);
             setProjectCreatedAt(nowIso);
-            setDoc(parsed);
+            rawSetDoc(parsed);
+            resetHistory();
             setSelectedBlockId(parsed.blocks[0]?.id ?? null);
             setLastSavedTime(formatTimeHHMM(nowIso));
             setSaveState("saved");
@@ -646,7 +728,8 @@ export function EditionLayoutEditor() {
     setProjectId(newId);
     setProjectName(finalName);
     setProjectCreatedAt(nowIso);
-    setDoc(nextDoc);
+    rawSetDoc(nextDoc);
+    resetHistory();
     setSelectedBlockId(nextDoc.blocks[0]?.id ?? null);
     setLastSavedTime(formatTimeHHMM(nowIso));
     setSaveState("saved");
@@ -670,10 +753,11 @@ export function EditionLayoutEditor() {
     setProjectId(loaded.id);
     setProjectName(loaded.name);
     setProjectCreatedAt(loaded.createdAt);
-    setDoc({
+    rawSetDoc({
       ...loaded.doc,
       blocks: splitLongActBlocks(loaded.doc.blocks),
     });
+    resetHistory();
     setSelectedBlockId(loaded.doc.blocks[0]?.id ?? null);
     setLastActiveProjectId(loaded.id);
     setLastSavedTime(formatTimeHHMM(loaded.updatedAt));
@@ -1760,6 +1844,20 @@ export function EditionLayoutEditor() {
         return;
       }
 
+      // Ctrl + Z / Ctrl + Y / Ctrl + Shift + Z -> Desfazer e Refazer global do documento
+      const activeTag = (document.activeElement?.tagName || "").toLowerCase();
+      const isPlainFormInput = activeTag === "input" || activeTag === "textarea";
+      if (!isPlainFormInput && key === "z" && !e.shiftKey) {
+        e.preventDefault();
+        handleUndo();
+        return;
+      }
+      if (!isPlainFormInput && (key === "y" || (key === "z" && e.shiftKey))) {
+        e.preventDefault();
+        handleRedo();
+        return;
+      }
+
       // Os atalhos abaixo só atuam quando o cursor está dentro da folha A4 editável
       const container = getActiveA4EditableContainer();
       if (!container) return;
@@ -2081,6 +2179,8 @@ export function EditionLayoutEditor() {
             {projectModalOpen === "shortcuts" ? (
               <div className="space-y-1.5 text-xs">
                 {[
+                  ["Ctrl + Z", "Desfazer última alteração"],
+                  ["Ctrl + Y", "Refazer alteração desfeita"],
                   ["Ctrl + B", "Negrito"],
                   ["Ctrl + I", "Itálico"],
                   ["Ctrl + U", "Sublinhado"],
@@ -3733,6 +3833,27 @@ export function EditionLayoutEditor() {
                   <span className="mx-0.5 h-4 w-px bg-zinc-200" />
                 </>
               )}
+              <button
+                type="button"
+                disabled={historyCounts.undo === 0}
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={handleUndo}
+                className="rounded-lg p-1.5 text-zinc-700 transition hover:bg-zinc-100 disabled:opacity-35"
+                title="Desfazer (Ctrl + Z)"
+              >
+                <Undo2 className="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                disabled={historyCounts.redo === 0}
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={handleRedo}
+                className="rounded-lg p-1.5 text-zinc-700 transition hover:bg-zinc-100 disabled:opacity-35"
+                title="Refazer (Ctrl + Y)"
+              >
+                <Redo2 className="h-3.5 w-3.5" />
+              </button>
+              <span className="mx-0.5 h-4 w-px bg-zinc-200" />
               <button
                 type="button"
                 onMouseDown={(e) => e.preventDefault()}
