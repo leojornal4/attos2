@@ -1310,12 +1310,13 @@ export function A4Preview({
     "--gazette-pdf-max-h": `${pdfMaxHeightMm}mm`,
   } as CSSProperties;
 
+  const stageUnscaledWidthMm = viewMode === "spread" ? 426 : 210;
   const scaleStyle: CSSProperties =
     zoom === 1
       ? {}
       : {
           transform: `scale(${zoom})`,
-          transformOrigin: "top center",
+          transformOrigin: "top left",
         };
 
   return (
@@ -1334,13 +1335,17 @@ export function A4Preview({
       />
 
       <div
-        className={`gazette-print-stage pb-12 print:block print:gap-0 print:pb-0 ${
-          viewMode === "spread"
-            ? "mx-auto grid w-max grid-cols-1 gap-6 xl:grid-cols-2"
-            : "flex flex-col items-center gap-6"
-        }`}
-        style={scaleStyle}
+        className="mx-auto print:!w-auto"
+        style={{ width: `calc(${stageUnscaledWidthMm}mm * ${zoom})` }}
       >
+        <div
+          className={`gazette-print-stage pb-12 print:block print:!w-auto print:gap-0 print:pb-0 ${
+            viewMode === "spread"
+              ? "grid w-[426mm] grid-cols-2 gap-[6mm]"
+              : "flex w-[210mm] flex-col items-center gap-6"
+          }`}
+          style={scaleStyle}
+        >
       {/* PÁGINA 1: CAPA PADRÃO (fiel ao 1550.pdf) */}
       {settings.includeCover && (
         <section
@@ -1850,6 +1855,7 @@ export function A4Preview({
           </p>
         </section>
       )}
+        </div>
       </div>
     </>
   );
