@@ -211,6 +211,7 @@
 .gazette-content td {
   border: 1px solid #18181b;
   padding: var(--gazette-tbl-py, 3px) var(--gazette-tbl-px, 5px);
+  height: var(--gazette-tbl-row-h, 18px);
   text-align: var(--gazette-tbl-align, left);
   vertical-align: middle;
 }

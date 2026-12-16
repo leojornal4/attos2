@@ -38,6 +38,7 @@ export interface DiagramadorSettings {
   tableFontSizePt?: number;
   tableCellPaddingY?: number;
   tableCellPaddingX?: number;
+  tableRowMinHeightPx?: number;
   tableLineHeight?: number;
   tableTextAlign?: "left" | "center" | "right";
   boxFontFamily?: DiagramadorFontFamily | "inherit";
@@ -115,6 +116,7 @@ export const DEFAULT_DIAGRAMADOR_SETTINGS: DiagramadorSettings = {
   tableFontSizePt: 8,
   tableCellPaddingY: 3,
   tableCellPaddingX: 5,
+  tableRowMinHeightPx: 18,
   tableLineHeight: 1.15,
   tableTextAlign: "left",
   boxFontFamily: "inherit",

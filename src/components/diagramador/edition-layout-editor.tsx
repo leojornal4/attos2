@@ -3108,6 +3108,26 @@ export function EditionLayoutEditor() {
 
                 <div className="space-y-1">
                   <div className="flex items-center justify-between text-[11px] text-zinc-600">
+                    <span>Altura mínima da linha</span>
+                    <span className="font-semibold text-zinc-800">
+                      {doc.settings.tableRowMinHeightPx ?? 18} px
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={10}
+                    max={48}
+                    step={2}
+                    value={doc.settings.tableRowMinHeightPx ?? 18}
+                    onChange={(e) =>
+                      updateSettings({ tableRowMinHeightPx: Number(e.target.value) })
+                    }
+                    className="w-full accent-primary"
+                  />
+                </div>
+
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between text-[11px] text-zinc-600">
                     <span>Entrelinha nas tabelas</span>
                     <span className="font-semibold text-zinc-800">
                       {(doc.settings.tableLineHeight ?? 1.15).toFixed(2)}×

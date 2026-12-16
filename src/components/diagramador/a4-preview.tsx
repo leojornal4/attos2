@@ -1041,6 +1041,7 @@ export function A4Preview({
     "--gazette-tbl-font": `${settings.tableFontSizePt ?? 8}pt`,
     "--gazette-tbl-py": `${settings.tableCellPaddingY ?? 3}px`,
     "--gazette-tbl-px": `${settings.tableCellPaddingX ?? 5}px`,
+    "--gazette-tbl-row-h": `${settings.tableRowMinHeightPx ?? 18}px`,
     "--gazette-tbl-lh": `${settings.tableLineHeight ?? 1.15}`,
     "--gazette-tbl-align": settings.tableTextAlign ?? "left",
     "--gazette-box-font": boxFontStack,
