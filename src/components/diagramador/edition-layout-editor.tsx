@@ -3915,454 +3915,489 @@ export function EditionLayoutEditor() {
 
         {/* Área da Prévia A4 ao vivo (Edição direta no clique!) */}
         <div className="relative flex min-h-[75vh] flex-col rounded-2xl border border-zinc-200/80 bg-zinc-100/80 p-4 sm:p-5 print:block print:border-0 print:bg-white print:p-0">
-          {/* Barra flutuante de formatação direta + Zoom */}
-          <div className="sticky top-16 z-20 mb-4 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-zinc-200/90 bg-white/95 px-3 py-2 shadow-sm backdrop-blur-md print:hidden">
-            <div className="flex flex-wrap items-center gap-1">
-              {controlsCollapsed && (
-                <>
-                  <button
-                    type="button"
-                    onClick={() => setControlsCollapsed(false)}
-                    className="tactile-press inline-flex items-center gap-1 rounded-lg border border-blue-200 bg-blue-50/90 px-2 py-1 text-[11px] font-semibold text-blue-700 transition hover:bg-blue-100"
-                    title="Expandir painel de Estilo, Blocos e Capa"
-                  >
-                    <PanelLeftOpen className="h-3.5 w-3.5" />
-                    Painel
-                  </button>
-                  <span className="mx-0.5 h-4 w-px bg-zinc-200" />
-                </>
-              )}
-              <button
-                type="button"
-                disabled={historyCounts.undo === 0}
-                onMouseDown={(e) => e.preventDefault()}
-                onClick={handleUndo}
-                className="rounded-lg p-1.5 text-zinc-700 transition hover:bg-zinc-100 disabled:opacity-35"
-                title="Desfazer (Ctrl + Z)"
-              >
-                <Undo2 className="h-3.5 w-3.5" />
-              </button>
-              <button
-                type="button"
-                disabled={historyCounts.redo === 0}
-                onMouseDown={(e) => e.preventDefault()}
-                onClick={handleRedo}
-                className="rounded-lg p-1.5 text-zinc-700 transition hover:bg-zinc-100 disabled:opacity-35"
-                title="Refazer (Ctrl + Y)"
-              >
-                <Redo2 className="h-3.5 w-3.5" />
-              </button>
-              <span className="mx-0.5 h-4 w-px bg-zinc-200" />
-              <button
-                type="button"
-                onMouseDown={(e) => e.preventDefault()}
-                onClick={() => execOnA4("bold")}
-                className="rounded-lg p-1.5 text-zinc-700 hover:bg-zinc-100"
-                title="Negrito (Ctrl + B)"
-              >
-                <Bold className="h-3.5 w-3.5" />
-              </button>
-              <button
-                type="button"
-                onMouseDown={(e) => e.preventDefault()}
-                onClick={() => execOnA4("italic")}
-                className="rounded-lg p-1.5 text-zinc-700 hover:bg-zinc-100"
-                title="Itálico (Ctrl + I)"
-              >
-                <Italic className="h-3.5 w-3.5" />
-              </button>
-              <button
-                type="button"
-                onMouseDown={(e) => e.preventDefault()}
-                onClick={() => execOnA4("underline")}
-                className="rounded-lg p-1.5 text-zinc-700 hover:bg-zinc-100"
-                title="Sublinhado (Ctrl + U)"
-              >
-                <Underline className="h-3.5 w-3.5" />
-              </button>
-              <select
-                aria-label="Fonte da seleção"
-                defaultValue=""
-                onChange={(e) => {
-                  const val = e.target.value as DiagramadorFontFamily | "";
-                  if (val) applyFontToSelection(val);
-                  e.target.value = "";
-                }}
-                className="h-7 rounded-lg border border-zinc-200 bg-zinc-50 px-1.5 text-[11px] font-medium text-zinc-700 outline-none hover:bg-white"
-                title="Mudar fonte somente do bloco/caixa selecionado"
-              >
-                <option value="" disabled>
-                  Fonte
-                </option>
-                <option value="Calibri">Calibri</option>
-                <option value="Arial">Arial</option>
-                <option value="Times New Roman">Times</option>
-              </select>
-              <button
-                type="button"
-                onMouseDown={(e) => e.preventDefault()}
-                onClick={() => adjustSelectionFontSize(-0.5)}
-                className="rounded-lg border border-zinc-200 bg-zinc-50 px-1.5 py-1 text-[10.5px] font-bold text-zinc-700 hover:bg-white"
-                title="Diminuir fonte somente do selecionado (-0.5pt)"
-              >
-                A-
-              </button>
-              <button
-                type="button"
-                onMouseDown={(e) => e.preventDefault()}
-                onClick={() => adjustSelectionFontSize(0.5)}
-                className="rounded-lg border border-zinc-200 bg-zinc-50 px-1.5 py-1 text-[10.5px] font-bold text-zinc-700 hover:bg-white"
-                title="Aumentar fonte somente do selecionado (+0.5pt)"
-              >
-                A+
-              </button>
-              <div
-                className="inline-flex items-center rounded-lg border border-zinc-200 bg-zinc-50 p-0.5 text-[10.5px] font-semibold text-zinc-700"
-                title="Ajustar entrelinha somente do trecho selecionado"
-              >
-                <button
-                  type="button"
-                  onMouseDown={(e) => e.preventDefault()}
-                  onClick={() => adjustSelectionLineHeight(-0.05)}
-                  className="rounded px-1.5 py-0.5 hover:bg-white"
-                  title="Diminuir entrelinha da seleção (-0.05×)"
-                >
-                  ↕-
-                </button>
-                <span className="px-1 text-[10px] font-medium text-zinc-500">Linha</span>
-                <button
-                  type="button"
-                  onMouseDown={(e) => e.preventDefault()}
-                  onClick={() => adjustSelectionLineHeight(0.05)}
-                  className="rounded px-1.5 py-0.5 hover:bg-white"
-                  title="Aumentar entrelinha da seleção (+0.05×)"
-                >
-                  ↕+
-                </button>
-              </div>
-              <div
-                className="inline-flex items-center rounded-lg border border-zinc-200 bg-zinc-50 p-0.5 text-[10.5px] font-semibold text-zinc-700"
-                title="Ajustar espaço entre parágrafos somente da seleção"
-              >
-                <button
-                  type="button"
-                  onMouseDown={(e) => e.preventDefault()}
-                  onClick={() => adjustSelectionParaGap(-1)}
-                  className="rounded px-1.5 py-0.5 hover:bg-white"
-                  title="Diminuir espaço entre parágrafos da seleção (-1px)"
-                >
-                  ¶-
-                </button>
-                <button
-                  type="button"
-                  onMouseDown={(e) => e.preventDefault()}
-                  onClick={() => adjustSelectionParaGap(1)}
-                  className="rounded px-1.5 py-0.5 hover:bg-white"
-                  title="Aumentar espaço entre parágrafos da seleção (+1px)"
-                >
-                  ¶+
-                </button>
-              </div>
-              <select
-                aria-label="Entrelinha exata da seleção"
-                defaultValue=""
-                onChange={(e) => {
-                  const val = e.target.value;
-                  if (val) applyLineHeightToSelection(val);
-                  e.target.value = "";
-                }}
-                className="h-7 rounded-lg border border-zinc-200 bg-zinc-50 px-1.5 text-[11px] font-medium text-zinc-700 outline-none hover:bg-white"
-                title="Escolher valor exato de entrelinha para a seleção"
-              >
-                <option value="" disabled>
-                  Entrelinha
-                </option>
-                <option value="default">Padrão</option>
-                <option value="1.0">1.00×</option>
-                <option value="1.05">1.05×</option>
-                <option value="1.1">1.10×</option>
-                <option value="1.15">1.15×</option>
-                <option value="1.2">1.20×</option>
-                <option value="1.25">1.25×</option>
-                <option value="1.3">1.30×</option>
-                <option value="1.4">1.40×</option>
-                <option value="1.5">1.50×</option>
-                <option value="1.6">1.60×</option>
-              </select>
-              <span className="mx-1 h-4 w-px bg-zinc-200" />
-              <button
-                type="button"
-                onMouseDown={(e) => e.preventDefault()}
-                onClick={() => execOnA4("justifyLeft")}
-                className="rounded-lg p-1.5 text-zinc-700 hover:bg-zinc-100"
-                title="Alinhar à esquerda"
-              >
-                <AlignLeft className="h-3.5 w-3.5" />
-              </button>
-              <button
-                type="button"
-                onMouseDown={(e) => e.preventDefault()}
-                onClick={() => execOnA4("justifyCenter")}
-                className="rounded-lg p-1.5 text-zinc-700 hover:bg-zinc-100"
-                title="Centralizar"
-              >
-                <AlignCenter className="h-3.5 w-3.5" />
-              </button>
-              <button
-                type="button"
-                onMouseDown={(e) => e.preventDefault()}
-                onClick={() => execOnA4("justifyRight")}
-                className="rounded-lg p-1.5 text-zinc-700 hover:bg-zinc-100"
-                title="Alinhar à direita"
-              >
-                <AlignRight className="h-3.5 w-3.5" />
-              </button>
-              <button
-                type="button"
-                onMouseDown={(e) => e.preventDefault()}
-                onClick={() => execOnA4("justifyFull")}
-                className="rounded-lg p-1.5 text-zinc-700 hover:bg-zinc-100"
-                title="Justificar"
-              >
-                <AlignJustify className="h-3.5 w-3.5" />
-              </button>
-              <button
-                type="button"
-                onMouseDown={(e) => e.preventDefault()}
-                onClick={() => execOnA4("insertUnorderedList")}
-                className="rounded-lg p-1.5 text-zinc-700 hover:bg-zinc-100"
-                title="Lista com pontos (•)"
-              >
-                <List className="h-3.5 w-3.5" />
-              </button>
-              <button
-                type="button"
-                onMouseDown={(e) => e.preventDefault()}
-                onClick={() => execOnA4("insertOrderedList")}
-                className="rounded-lg p-1.5 text-zinc-700 hover:bg-zinc-100"
-                title="Lista numerada (1. 2. 3.)"
-              >
-                <ListOrdered className="h-3.5 w-3.5" />
-              </button>
-              <span className="mx-1 h-4 w-px bg-zinc-200" />
-              <button
-                type="button"
-                onMouseDown={(e) => e.preventDefault()}
-                onClick={toggleA4Preamble}
-                className="inline-flex items-center gap-1 rounded-lg border border-blue-200 bg-blue-50/90 px-2 py-1 text-[11px] font-semibold text-blue-700 transition hover:bg-blue-100"
-                title="Aplicar/remover Preâmbulo no parágrafo clicado"
-              >
-                <Pilcrow className="h-3 w-3" />
-                Preâmbulo
-              </button>
-              <button
-                type="button"
-                onMouseDown={(e) => e.preventDefault()}
-                onClick={() => adjustA4Indent(-5)}
-                className="rounded-lg p-1.5 text-zinc-700 hover:bg-zinc-100"
-                title="Diminuir recuo (-5%)"
-              >
-                <IndentDecrease className="h-3.5 w-3.5" />
-              </button>
-              <button
-                type="button"
-                onMouseDown={(e) => e.preventDefault()}
-                onClick={() => adjustA4Indent(5)}
-                className="rounded-lg p-1.5 text-zinc-700 hover:bg-zinc-100"
-                title="Aumentar recuo (+5% ou +4px em listas)"
-              >
-                <IndentIncrease className="h-3.5 w-3.5" />
-              </button>
-              <select
-                aria-label="Recuo exato da seleção"
-                defaultValue=""
-                onChange={(e) => {
-                  const val = e.target.value;
-                  if (val) applyExactIndentToSelection(val);
-                  e.target.value = "";
-                }}
-                className="h-7 rounded-lg border border-zinc-200 bg-zinc-50 px-1.5 text-[11px] font-medium text-zinc-700 outline-none hover:bg-white"
-                title="Escolher recuo exato (0 justificado, px ou %) para listas e parágrafos selecionados"
-              >
-                <option value="" disabled>
-                  Recuo
-                </option>
-                <option value="0-justify">0 (Justificado)</option>
-                <option value="0px">0 px</option>
-                <option value="8px">8 px</option>
-                <option value="14px">14 px</option>
-                <option value="18px">18 px</option>
-                <option value="22px">22 px</option>
-                <option value="28px">28 px</option>
-                <option value="36px">36 px</option>
-                <option value="10%">10%</option>
-                <option value="20%">20%</option>
-                <option value="30%">30%</option>
-                <option value="35%">35%</option>
-                <option value="40%">40%</option>
-                <option value="50%">50%</option>
-              </select>
-              <span className="mx-1 h-4 w-px bg-zinc-200" />
-              <button
-                type="button"
-                onMouseDown={(e) => e.preventDefault()}
-                onClick={() => alignVerticalOnA4("top")}
-                className="rounded-lg p-1.5 text-zinc-700 hover:bg-zinc-100"
-                title="Alinhar quadro no topo (vertical)"
-              >
-                <AlignVerticalJustifyStart className="h-3.5 w-3.5" />
-              </button>
-              <button
-                type="button"
-                onMouseDown={(e) => e.preventDefault()}
-                onClick={() => alignVerticalOnA4("middle")}
-                className="rounded-lg p-1.5 text-zinc-700 hover:bg-zinc-100"
-                title="Centralizar quadro na vertical (meio)"
-              >
-                <AlignVerticalJustifyCenter className="h-3.5 w-3.5" />
-              </button>
-              <button
-                type="button"
-                onMouseDown={(e) => e.preventDefault()}
-                onClick={() => alignVerticalOnA4("bottom")}
-                className="rounded-lg p-1.5 text-zinc-700 hover:bg-zinc-100"
-                title="Alinhar quadro na base (vertical)"
-              >
-                <AlignVerticalJustifyEnd className="h-3.5 w-3.5" />
-              </button>
-              <span className="mx-1 h-4 w-px bg-zinc-200" />
-              <button
-                type="button"
-                disabled={!selectedBlock}
-                onMouseDown={(e) => e.preventDefault()}
-                onClick={() => {
-                  if (!selectedBlock) return;
-                  const nextVal = !selectedBlock.pageBreakBefore;
-                  updateBlock(selectedBlock.id, { pageBreakBefore: nextVal });
-                  flashStatus(
-                    nextVal
-                      ? "Bloco movido para o topo da próxima página A4."
-                      : "Quebra de página removida deste bloco."
-                  );
-                }}
-                className={cn(
-                  "inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-semibold transition disabled:opacity-40",
-                  selectedBlock?.pageBreakBefore
-                    ? "border-primary bg-primary text-white"
-                    : "border-zinc-200 bg-zinc-50 text-zinc-700 hover:bg-zinc-100"
-                )}
-                title="Enviar o bloco selecionado para o topo da próxima página A4 (ou remover quebra)"
-              >
-                <SeparatorHorizontal className="h-3 w-3" />
-                Nova Pág.
-              </button>
-              {selectedBlock?.type === "act-content" && (
-                <button
-                  type="button"
-                  onMouseDown={(e) => e.preventDefault()}
-                  onClick={() => mergeBlockWithNext(selectedBlock.id)}
-                  className="inline-flex items-center gap-1 rounded-lg border border-zinc-200 bg-zinc-50 px-2 py-1 text-[11px] font-semibold text-zinc-700 transition hover:bg-zinc-100"
-                  title="Unir este bloco com o bloco de texto logo abaixo"
-                >
-                  <Combine className="h-3 w-3" />
-                  Unir
-                </button>
-              )}
-              <button
-                type="button"
-                disabled={importing !== null}
-                onMouseDown={(e) => e.preventDefault()}
-                onClick={triggerInsertWordAtCursor}
-                className="inline-flex items-center gap-1 rounded-lg border border-blue-200 bg-blue-50/90 px-2 py-1 text-[11px] font-semibold text-blue-700 transition hover:bg-blue-100 disabled:opacity-50"
-                title="Inserir um ou vários documentos Word (.docx) exatamente no ponto clicado"
-              >
-                {importing === "word" ? (
-                  <Loader2 className="h-3 w-3 animate-spin" />
-                ) : (
-                  <FileText className="h-3 w-3" />
-                )}
-                Inserir Word
-              </button>
-              <button
-                type="button"
-                disabled={importing !== null}
-                onMouseDown={(e) => e.preventDefault()}
-                onClick={() => triggerEmbedPdf(false)}
-                className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-rose-50/90 px-2 py-1 text-[11px] font-semibold text-rose-700 transition hover:bg-rose-100 disabled:opacity-50"
-                title="Inserir um ou vários arquivos PDF completos aqui (todas as páginas ajustadas à largura da coluna)"
-              >
-                {importing === "embed-pdf" ? (
-                  <Loader2 className="h-3 w-3 animate-spin" />
-                ) : (
-                  <FileUp className="h-3 w-3" />
-                )}
-                Inserir PDFs
-              </button>
-              <button
-                type="button"
-                onMouseDown={(e) => e.preventDefault()}
-                onClick={() => calhauInputRef.current?.click()}
-                className="inline-flex items-center gap-1 rounded-lg border border-blue-200 bg-blue-50/90 px-2 py-1 text-[11px] font-semibold text-blue-700 transition hover:bg-blue-100"
-                title="Inserir imagem de Calhau logo abaixo do bloco selecionado"
-              >
-                <ImagePlus className="h-3 w-3" />
-                Calhau
-              </button>
-              {selectedBlock && (
-                <button
-                  type="button"
-                  onMouseDown={(e) => e.preventDefault()}
-                  onClick={() => {
-                    removeBlock(selectedBlock.id);
-                    flashStatus("Bloco/PDF removido da edição.");
-                  }}
-                  className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-red-50/80 px-2 py-1 text-[11px] font-semibold text-red-600 transition hover:bg-red-100"
-                  title="Remover o bloco ou PDF selecionado"
-                >
-                  <Trash2 className="h-3 w-3" />
-                  Remover
-                </button>
-              )}
-            </div>
+          {/* Barra de Ferramentas estilo Word organizada por categorias + Zoom */}
+          <div className="sticky top-16 z-20 mb-4 rounded-2xl border border-zinc-200/90 bg-white/95 px-3 py-2 shadow-sm backdrop-blur-md print:hidden">
+            <div className="flex flex-wrap items-stretch justify-between gap-y-2">
+              <div className="flex flex-wrap items-stretch gap-y-2">
+                {/* GRUPO 1: HISTÓRICO / PAINEL */}
+                <div className="flex flex-col justify-between border-r border-zinc-200/80 pr-2.5">
+                  <div className="flex items-center gap-0.5">
+                    {controlsCollapsed && (
+                      <button
+                        type="button"
+                        onClick={() => setControlsCollapsed(false)}
+                        className="tactile-press mr-1 inline-flex items-center gap-1 rounded-lg border border-blue-200 bg-blue-50/90 px-2 py-1 text-[11px] font-semibold text-blue-700 transition hover:bg-blue-100"
+                        title="Expandir painel de Estilo, Blocos e Capa"
+                      >
+                        <PanelLeftOpen className="h-3.5 w-3.5" />
+                        Painel
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      disabled={historyCounts.undo === 0}
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={handleUndo}
+                      className="rounded-lg p-1.5 text-zinc-700 transition hover:bg-zinc-100 disabled:opacity-35"
+                      title="Desfazer (Ctrl + Z)"
+                    >
+                      <Undo2 className="h-3.5 w-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      disabled={historyCounts.redo === 0}
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={handleRedo}
+                      className="rounded-lg p-1.5 text-zinc-700 transition hover:bg-zinc-100 disabled:opacity-35"
+                      title="Refazer (Ctrl + Y)"
+                    >
+                      <Redo2 className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                  <span className="mt-1 text-center text-[9px] font-semibold uppercase tracking-wider text-zinc-400">
+                    Ações
+                  </span>
+                </div>
 
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={() => setProjectModalOpen("shortcuts")}
-                className="inline-flex items-center gap-1 rounded-lg border border-zinc-200 bg-zinc-50 px-2 py-1 text-[11px] font-medium text-zinc-600 transition hover:bg-white hover:text-zinc-900"
-                title="Ver lista de atalhos de teclado"
-              >
-                <Keyboard className="h-3 w-3" />
-                <span className="hidden sm:inline">Atalhos</span>
-              </button>
-              <Badge variant="secondary" className="hidden sm:inline-flex">
-                {totalPagesCount} {totalPagesCount === 1 ? "pág. A4" : "págs. A4"}
-              </Badge>
-              <div className="flex items-center gap-1 rounded-xl border border-zinc-200 bg-zinc-50 px-1.5 py-0.5">
-              <button
-                type="button"
-                onClick={() => setZoom((z) => Math.max(0.45, Number((z - 0.1).toFixed(2))))}
-                className="rounded-lg p-1 text-zinc-600 hover:bg-white"
-                title="Diminuir zoom"
-              >
-                <ZoomOut className="h-3.5 w-3.5" />
-              </button>
-              <span className="min-w-[40px] text-center text-xs font-semibold text-zinc-700">
-                {Math.round(zoom * 100)}%
-              </span>
-              <button
-                type="button"
-                onClick={() => setZoom((z) => Math.min(1.1, Number((z + 0.1).toFixed(2))))}
-                className="rounded-lg p-1 text-zinc-600 hover:bg-white"
-                title="Aumentar zoom"
-              >
-                <ZoomIn className="h-3.5 w-3.5" />
-              </button>
+                {/* GRUPO 2: FONTE */}
+                <div className="flex flex-col justify-between border-r border-zinc-200/80 px-2.5">
+                  <div className="flex flex-wrap items-center gap-1">
+                    <select
+                      aria-label="Fonte da seleção"
+                      defaultValue=""
+                      onChange={(e) => {
+                        const val = e.target.value as DiagramadorFontFamily | "";
+                        if (val) applyFontToSelection(val);
+                        e.target.value = "";
+                      }}
+                      className="h-7 rounded-lg border border-zinc-200 bg-zinc-50 px-1.5 text-[11px] font-medium text-zinc-700 outline-none hover:bg-white"
+                      title="Mudar fonte somente do bloco/caixa selecionado"
+                    >
+                      <option value="" disabled>
+                        Fonte
+                      </option>
+                      <option value="Calibri">Calibri</option>
+                      <option value="Arial">Arial</option>
+                      <option value="Times New Roman">Times</option>
+                    </select>
+                    <button
+                      type="button"
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => adjustSelectionFontSize(-0.5)}
+                      className="rounded-lg border border-zinc-200 bg-zinc-50 px-1.5 py-1 text-[10.5px] font-bold text-zinc-700 hover:bg-white"
+                      title="Diminuir fonte da seleção (-0.5pt · Ctrl+Shift+<)"
+                    >
+                      A-
+                    </button>
+                    <button
+                      type="button"
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => adjustSelectionFontSize(0.5)}
+                      className="rounded-lg border border-zinc-200 bg-zinc-50 px-1.5 py-1 text-[10.5px] font-bold text-zinc-700 hover:bg-white"
+                      title="Aumentar fonte da seleção (+0.5pt · Ctrl+Shift+>)"
+                    >
+                      A+
+                    </button>
+                    <button
+                      type="button"
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => execOnA4("bold")}
+                      className="rounded-lg p-1.5 text-zinc-700 hover:bg-zinc-100"
+                      title="Negrito (Ctrl + B)"
+                    >
+                      <Bold className="h-3.5 w-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => execOnA4("italic")}
+                      className="rounded-lg p-1.5 text-zinc-700 hover:bg-zinc-100"
+                      title="Itálico (Ctrl + I)"
+                    >
+                      <Italic className="h-3.5 w-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => execOnA4("underline")}
+                      className="rounded-lg p-1.5 text-zinc-700 hover:bg-zinc-100"
+                      title="Sublinhado (Ctrl + U)"
+                    >
+                      <Underline className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                  <span className="mt-1 text-center text-[9px] font-semibold uppercase tracking-wider text-zinc-400">
+                    Fonte
+                  </span>
+                </div>
+
+                {/* GRUPO 3: PARÁGRAFO & ESPAÇAMENTO */}
+                <div className="flex flex-col justify-between border-r border-zinc-200/80 px-2.5">
+                  <div className="flex flex-wrap items-center gap-1">
+                    <button
+                      type="button"
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => execOnA4("justifyLeft")}
+                      className="rounded-lg p-1.5 text-zinc-700 hover:bg-zinc-100"
+                      title="Alinhar à esquerda (Ctrl + Shift + L)"
+                    >
+                      <AlignLeft className="h-3.5 w-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => execOnA4("justifyCenter")}
+                      className="rounded-lg p-1.5 text-zinc-700 hover:bg-zinc-100"
+                      title="Centralizar (Ctrl + E)"
+                    >
+                      <AlignCenter className="h-3.5 w-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => execOnA4("justifyRight")}
+                      className="rounded-lg p-1.5 text-zinc-700 hover:bg-zinc-100"
+                      title="Alinhar à direita (Ctrl + Shift + R)"
+                    >
+                      <AlignRight className="h-3.5 w-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => execOnA4("justifyFull")}
+                      className="rounded-lg p-1.5 text-zinc-700 hover:bg-zinc-100"
+                      title="Justificar (Ctrl + J)"
+                    >
+                      <AlignJustify className="h-3.5 w-3.5" />
+                    </button>
+                    <span className="mx-0.5 h-4 w-px bg-zinc-200" />
+                    <button
+                      type="button"
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => execOnA4("insertUnorderedList")}
+                      className="rounded-lg p-1.5 text-zinc-700 hover:bg-zinc-100"
+                      title="Lista com pontos (•)"
+                    >
+                      <List className="h-3.5 w-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => execOnA4("insertOrderedList")}
+                      className="rounded-lg p-1.5 text-zinc-700 hover:bg-zinc-100"
+                      title="Lista numerada (1. 2. 3.)"
+                    >
+                      <ListOrdered className="h-3.5 w-3.5" />
+                    </button>
+                    <span className="mx-0.5 h-4 w-px bg-zinc-200" />
+                    <button
+                      type="button"
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={toggleA4Preamble}
+                      className="inline-flex items-center gap-1 rounded-lg border border-blue-200 bg-blue-50/90 px-2 py-1 text-[11px] font-semibold text-blue-700 transition hover:bg-blue-100"
+                      title="Aplicar/remover Preâmbulo (Ctrl + Shift + P)"
+                    >
+                      <Pilcrow className="h-3 w-3" />
+                      Preâmbulo
+                    </button>
+                    <button
+                      type="button"
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => adjustA4Indent(-5)}
+                      className="rounded-lg p-1.5 text-zinc-700 hover:bg-zinc-100"
+                      title="Diminuir recuo (Ctrl + [)"
+                    >
+                      <IndentDecrease className="h-3.5 w-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => adjustA4Indent(5)}
+                      className="rounded-lg p-1.5 text-zinc-700 hover:bg-zinc-100"
+                      title="Aumentar recuo (Ctrl + ])"
+                    >
+                      <IndentIncrease className="h-3.5 w-3.5" />
+                    </button>
+                    <select
+                      aria-label="Recuo exato da seleção"
+                      defaultValue=""
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        if (val) applyExactIndentToSelection(val);
+                        e.target.value = "";
+                      }}
+                      className="h-7 rounded-lg border border-zinc-200 bg-zinc-50 px-1.5 text-[11px] font-medium text-zinc-700 outline-none hover:bg-white"
+                      title="Escolher recuo exato (0 justificado, px ou %)"
+                    >
+                      <option value="" disabled>
+                        Recuo
+                      </option>
+                      <option value="0-justify">0 (Justificado)</option>
+                      <option value="0px">0 px</option>
+                      <option value="8px">8 px</option>
+                      <option value="14px">14 px</option>
+                      <option value="18px">18 px</option>
+                      <option value="22px">22 px</option>
+                      <option value="28px">28 px</option>
+                      <option value="36px">36 px</option>
+                      <option value="10%">10%</option>
+                      <option value="20%">20%</option>
+                      <option value="30%">30%</option>
+                      <option value="35%">35%</option>
+                      <option value="40%">40%</option>
+                      <option value="50%">50%</option>
+                    </select>
+                    <div
+                      className="inline-flex items-center rounded-lg border border-zinc-200 bg-zinc-50 p-0.5 text-[10.5px] font-semibold text-zinc-700"
+                      title="Entrelinha da seleção"
+                    >
+                      <button
+                        type="button"
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={() => adjustSelectionLineHeight(-0.05)}
+                        className="rounded px-1 py-0.5 hover:bg-white"
+                        title="Diminuir entrelinha (-0.05×)"
+                      >
+                        ↕-
+                      </button>
+                      <button
+                        type="button"
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={() => adjustSelectionLineHeight(0.05)}
+                        className="rounded px-1 py-0.5 hover:bg-white"
+                        title="Aumentar entrelinha (+0.05×)"
+                      >
+                        ↕+
+                      </button>
+                    </div>
+                    <div
+                      className="inline-flex items-center rounded-lg border border-zinc-200 bg-zinc-50 p-0.5 text-[10.5px] font-semibold text-zinc-700"
+                      title="Espaço entre parágrafos da seleção"
+                    >
+                      <button
+                        type="button"
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={() => adjustSelectionParaGap(-1)}
+                        className="rounded px-1 py-0.5 hover:bg-white"
+                        title="Diminuir espaço entre parágrafos (-1px)"
+                      >
+                        ¶-
+                      </button>
+                      <button
+                        type="button"
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={() => adjustSelectionParaGap(1)}
+                        className="rounded px-1 py-0.5 hover:bg-white"
+                        title="Aumentar espaço entre parágrafos (+1px)"
+                      >
+                        ¶+
+                      </button>
+                    </div>
+                    <select
+                      aria-label="Entrelinha exata da seleção"
+                      defaultValue=""
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        if (val) applyLineHeightToSelection(val);
+                        e.target.value = "";
+                      }}
+                      className="h-7 rounded-lg border border-zinc-200 bg-zinc-50 px-1.5 text-[11px] font-medium text-zinc-700 outline-none hover:bg-white"
+                      title="Valor exato de entrelinha"
+                    >
+                      <option value="" disabled>
+                        Linha
+                      </option>
+                      <option value="default">Padrão</option>
+                      <option value="1.0">1.00×</option>
+                      <option value="1.05">1.05×</option>
+                      <option value="1.1">1.10×</option>
+                      <option value="1.15">1.15×</option>
+                      <option value="1.2">1.20×</option>
+                      <option value="1.25">1.25×</option>
+                      <option value="1.3">1.30×</option>
+                      <option value="1.4">1.40×</option>
+                      <option value="1.5">1.50×</option>
+                      <option value="1.6">1.60×</option>
+                    </select>
+                  </div>
+                  <span className="mt-1 text-center text-[9px] font-semibold uppercase tracking-wider text-zinc-400">
+                    Parágrafo &amp; Espaçamento
+                  </span>
+                </div>
+
+                {/* GRUPO 4: QUADROS & PÁGINA */}
+                <div className="flex flex-col justify-between border-r border-zinc-200/80 px-2.5">
+                  <div className="flex flex-wrap items-center gap-1">
+                    <button
+                      type="button"
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => alignVerticalOnA4("top")}
+                      className="rounded-lg p-1.5 text-zinc-700 hover:bg-zinc-100"
+                      title="Alinhar quadro no topo"
+                    >
+                      <AlignVerticalJustifyStart className="h-3.5 w-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => alignVerticalOnA4("middle")}
+                      className="rounded-lg p-1.5 text-zinc-700 hover:bg-zinc-100"
+                      title="Centralizar quadro na vertical"
+                    >
+                      <AlignVerticalJustifyCenter className="h-3.5 w-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => alignVerticalOnA4("bottom")}
+                      className="rounded-lg p-1.5 text-zinc-700 hover:bg-zinc-100"
+                      title="Alinhar quadro na base"
+                    >
+                      <AlignVerticalJustifyEnd className="h-3.5 w-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      disabled={!selectedBlock}
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => {
+                        if (!selectedBlock) return;
+                        const nextVal = !selectedBlock.pageBreakBefore;
+                        updateBlock(selectedBlock.id, { pageBreakBefore: nextVal });
+                        flashStatus(
+                          nextVal
+                            ? "Bloco movido para o topo da próxima página A4."
+                            : "Quebra de página removida deste bloco."
+                        );
+                      }}
+                      className={cn(
+                        "inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-semibold transition disabled:opacity-40",
+                        selectedBlock?.pageBreakBefore
+                          ? "border-primary bg-primary text-white"
+                          : "border-zinc-200 bg-zinc-50 text-zinc-700 hover:bg-zinc-100"
+                      )}
+                      title="Quebra de página (Ctrl + Enter)"
+                    >
+                      <SeparatorHorizontal className="h-3 w-3" />
+                      Nova Pág.
+                    </button>
+                    {selectedBlock?.type === "act-content" && (
+                      <button
+                        type="button"
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={() => mergeBlockWithNext(selectedBlock.id)}
+                        className="inline-flex items-center gap-1 rounded-lg border border-zinc-200 bg-zinc-50 px-2 py-1 text-[11px] font-semibold text-zinc-700 transition hover:bg-zinc-100"
+                        title="Unir este bloco com o bloco abaixo"
+                      >
+                        <Combine className="h-3 w-3" />
+                        Unir
+                      </button>
+                    )}
+                    {selectedBlock && (
+                      <button
+                        type="button"
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={() => {
+                          removeBlock(selectedBlock.id);
+                          flashStatus("Bloco/PDF removido da edição.");
+                        }}
+                        className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-red-50/80 px-2 py-1 text-[11px] font-semibold text-red-600 transition hover:bg-red-100"
+                        title="Remover bloco ou PDF selecionado"
+                      >
+                        <Trash2 className="h-3 w-3" />
+                      </button>
+                    )}
+                  </div>
+                  <span className="mt-1 text-center text-[9px] font-semibold uppercase tracking-wider text-zinc-400">
+                    Quadro &amp; Página
+                  </span>
+                </div>
+
+                {/* GRUPO 5: INSERIR NO PONTO CLICADO */}
+                <div className="flex flex-col justify-between px-2.5">
+                  <div className="flex flex-wrap items-center gap-1">
+                    <button
+                      type="button"
+                      disabled={importing !== null}
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={triggerInsertWordAtCursor}
+                      className="inline-flex items-center gap-1 rounded-lg border border-blue-200 bg-blue-50/90 px-2 py-1 text-[11px] font-semibold text-blue-700 transition hover:bg-blue-100 disabled:opacity-50"
+                      title="Inserir documentos Word (.docx) no ponto clicado"
+                    >
+                      {importing === "word" ? (
+                        <Loader2 className="h-3 w-3 animate-spin" />
+                      ) : (
+                        <FileText className="h-3 w-3" />
+                      )}
+                      Word
+                    </button>
+                    <button
+                      type="button"
+                      disabled={importing !== null}
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => triggerEmbedPdf(false)}
+                      className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-rose-50/90 px-2 py-1 text-[11px] font-semibold text-rose-700 transition hover:bg-rose-100 disabled:opacity-50"
+                      title="Inserir um ou vários PDFs no ponto clicado"
+                    >
+                      {importing === "embed-pdf" ? (
+                        <Loader2 className="h-3 w-3 animate-spin" />
+                      ) : (
+                        <FileUp className="h-3 w-3" />
+                      )}
+                      PDFs
+                    </button>
+                    <button
+                      type="button"
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => calhauInputRef.current?.click()}
+                      className="inline-flex items-center gap-1 rounded-lg border border-zinc-200 bg-zinc-50 px-2 py-1 text-[11px] font-semibold text-zinc-700 transition hover:bg-zinc-100"
+                      title="Inserir imagem de Calhau"
+                    >
+                      <ImagePlus className="h-3 w-3 text-blue-600" />
+                      Calhau
+                    </button>
+                  </div>
+                  <span className="mt-1 text-center text-[9px] font-semibold uppercase tracking-wider text-zinc-400">
+                    Inserir
+                  </span>
+                </div>
+              </div>
+
+              {/* GRUPO 6: PÁGINAS & ZOOM (à direita) */}
+              <div className="flex flex-col justify-between pl-2">
+                <div className="flex items-center gap-1.5">
+                  <Badge variant="secondary" className="hidden sm:inline-flex">
+                    {totalPagesCount} {totalPagesCount === 1 ? "pág." : "págs."}
+                  </Badge>
+                  <div className="flex items-center gap-0.5 rounded-xl border border-zinc-200 bg-zinc-50 px-1 py-0.5">
+                    <button
+                      type="button"
+                      onClick={() => setZoom((z) => Math.max(0.45, Number((z - 0.1).toFixed(2))))}
+                      className="rounded-lg p-1 text-zinc-600 hover:bg-white"
+                      title="Diminuir zoom"
+                    >
+                      <ZoomOut className="h-3.5 w-3.5" />
+                    </button>
+                    <span className="min-w-[38px] text-center text-[11px] font-semibold text-zinc-700">
+                      {Math.round(zoom * 100)}%
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setZoom((z) => Math.min(1.1, Number((z + 0.1).toFixed(2))))}
+                      className="rounded-lg p-1 text-zinc-600 hover:bg-white"
+                      title="Aumentar zoom"
+                    >
+                      <ZoomIn className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                </div>
+                <span className="mt-1 text-center text-[9px] font-semibold uppercase tracking-wider text-zinc-400">
+                  Visualização
+                </span>
               </div>
             </div>
 
             {importProgress && (
-              <div className="w-full border-t border-zinc-100 pt-2">
+              <div className="mt-2 w-full border-t border-zinc-100 pt-2">
                 <div className="flex items-center justify-between gap-2 text-[11px]">
                   <span className="truncate font-medium text-zinc-700">
                     {importProgress.title} — {importProgress.detail}
