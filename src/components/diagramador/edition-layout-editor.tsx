@@ -32,6 +32,8 @@ import {
   ListOrdered,
   Loader2,
   Minus,
+  PanelLeftClose,
+  PanelLeftOpen,
   Pilcrow,
   Plus,
   RectangleVertical,
@@ -365,6 +367,7 @@ export function EditionLayoutEditor() {
   const [storageReady, setStorageReady] = useState(false);
 
   const [activeTab, setActiveTab] = useState<EditorTab>("estilo");
+  const [controlsCollapsed, setControlsCollapsed] = useState<boolean>(false);
   const [selectedBlockId, setSelectedBlockId] = useState<string | null>("blk-act-1");
   const [totalPagesCount, setTotalPagesCount] = useState<number>(3);
   const [zoom, setZoom] = useState<number>(0.72);
@@ -2244,33 +2247,50 @@ export function EditionLayoutEditor() {
         </div>
       )}
 
-      {/* Workspace principal: Controles à esquerda + Prévia A4 à direita */}
-      <div className="grid grid-cols-1 gap-4 xl:grid-cols-[360px_minmax(0,1fr)] print:block">
-        {/* Painel de Controles (oculto na impressão) */}
-        <aside className="flex flex-col gap-3 rounded-2xl border border-zinc-200/80 bg-white p-4 shadow-sm print:hidden xl:sticky xl:top-20 xl:max-h-[calc(100vh-6.5rem)] xl:overflow-y-auto">
-          {/* Abas segmentadas estilo app */}
-          <div className="grid grid-cols-3 rounded-xl bg-zinc-100/90 p-1 text-xs font-medium">
-            {(
-              [
-                { id: "estilo", label: "Estilo" },
-                { id: "blocos", label: `Blocos (${doc.blocks.length})` },
-                { id: "capa", label: "Capa" },
-              ] as const
-            ).map((tab) => (
-              <button
-                key={tab.id}
-                type="button"
-                onClick={() => setActiveTab(tab.id)}
-                className={cn(
-                  "tactile-press rounded-lg py-1.5 transition-all",
-                  activeTab === tab.id
-                    ? "bg-white text-zinc-900 shadow-sm"
-                    : "text-zinc-500 hover:text-zinc-800"
-                )}
-              >
-                {tab.label}
-              </button>
-            ))}
+      {/* Workspace principal: Controles à esquerda (recolhível) + Prévia A4 à direita */}
+      <div
+        className={cn(
+          "grid grid-cols-1 gap-4 print:block",
+          !controlsCollapsed && "xl:grid-cols-[360px_minmax(0,1fr)]"
+        )}
+      >
+        {/* Painel de Controles (oculto na impressão ou quando recolhido) */}
+        {!controlsCollapsed && (
+        <aside className="animate-fade-in flex flex-col gap-3 rounded-2xl border border-zinc-200/80 bg-white p-4 shadow-sm print:hidden xl:sticky xl:top-20 xl:max-h-[calc(100vh-6.5rem)] xl:overflow-y-auto">
+          {/* Abas segmentadas estilo app + botão recolher */}
+          <div className="flex items-center gap-1.5">
+            <div className="grid flex-1 grid-cols-3 rounded-xl bg-zinc-100/90 p-1 text-xs font-medium">
+              {(
+                [
+                  { id: "estilo", label: "Estilo" },
+                  { id: "blocos", label: `Blocos (${doc.blocks.length})` },
+                  { id: "capa", label: "Capa" },
+                ] as const
+              ).map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setActiveTab(tab.id)}
+                  className={cn(
+                    "tactile-press rounded-lg py-1.5 transition-all",
+                    activeTab === tab.id
+                      ? "bg-white text-zinc-900 shadow-sm"
+                      : "text-zinc-500 hover:text-zinc-800"
+                  )}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </div>
+            <button
+              type="button"
+              onClick={() => setControlsCollapsed(true)}
+              className="tactile-press flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-zinc-200 bg-zinc-50 text-zinc-500 transition hover:bg-white hover:text-zinc-900"
+              title="Recolher painel de Estilo/Blocos/Capa"
+              aria-label="Recolher painel de controles"
+            >
+              <PanelLeftClose className="h-4 w-4" />
+            </button>
           </div>
 
           {/* ABA 1: ESTILO & COLUNAS */}
@@ -3692,12 +3712,27 @@ export function EditionLayoutEditor() {
             </button>
           </div>
         </aside>
+        )}
 
         {/* Área da Prévia A4 ao vivo (Edição direta no clique!) */}
         <div className="relative flex min-h-[75vh] flex-col rounded-2xl border border-zinc-200/80 bg-zinc-100/80 p-4 sm:p-5 print:block print:border-0 print:bg-white print:p-0">
           {/* Barra flutuante de formatação direta + Zoom */}
           <div className="sticky top-16 z-20 mb-4 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-zinc-200/90 bg-white/95 px-3 py-2 shadow-sm backdrop-blur-md print:hidden">
             <div className="flex flex-wrap items-center gap-1">
+              {controlsCollapsed && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => setControlsCollapsed(false)}
+                    className="tactile-press inline-flex items-center gap-1 rounded-lg border border-blue-200 bg-blue-50/90 px-2 py-1 text-[11px] font-semibold text-blue-700 transition hover:bg-blue-100"
+                    title="Expandir painel de Estilo, Blocos e Capa"
+                  >
+                    <PanelLeftOpen className="h-3.5 w-3.5" />
+                    Painel
+                  </button>
+                  <span className="mx-0.5 h-4 w-px bg-zinc-200" />
+                </>
+              )}
               <button
                 type="button"
                 onMouseDown={(e) => e.preventDefault()}
