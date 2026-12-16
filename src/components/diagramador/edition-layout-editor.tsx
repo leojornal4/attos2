@@ -1831,18 +1831,21 @@ export function EditionLayoutEditor() {
 
     if (lists.length > 0) {
       for (const list of lists) {
-        if (isZeroJustify || value === "0px" || value === "0%") {
-          list.style.paddingLeft = "0px";
-          list.style.listStylePosition = "inside";
-          if (isZeroJustify) {
-            list.style.textAlign = "justify";
-            list.querySelectorAll<HTMLElement>("li").forEach((li) => {
-              li.style.textAlign = "justify";
-            });
+        const allTargets = [list, ...Array.from(list.querySelectorAll<HTMLElement>("ul, ol"))];
+        for (const target of allTargets) {
+          if (isZeroJustify || value === "0px" || value === "0%") {
+            target.style.paddingLeft = "0px";
+            target.style.listStylePosition = "inside";
+            if (isZeroJustify) {
+              target.style.textAlign = "justify";
+              target.querySelectorAll<HTMLElement>("li").forEach((li) => {
+                li.style.textAlign = "justify";
+              });
+            }
+          } else {
+            target.style.paddingLeft = value;
+            target.style.listStylePosition = "outside";
           }
-        } else {
-          list.style.paddingLeft = value;
-          list.style.listStylePosition = "outside";
         }
       }
       syncActiveA4Container(container);

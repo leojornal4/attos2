@@ -186,6 +186,8 @@
 .gazette-content li > ol {
   margin-top: 2px;
   margin-bottom: 0;
+  padding-left: var(--gazette-nested-indent, 10px);
+  list-style-position: var(--gazette-nested-pos, outside);
 }
 
 .gazette-content table {
