@@ -12,6 +12,7 @@ import type {
 interface A4PreviewProps {
   doc: DiagramadorDocument;
   zoom: number;
+  viewMode?: "single" | "spread";
   selectedBlockId: string | null;
   onSelectBlock: (id: string) => void;
   onUpdateBlock: (id: string, patch: Partial<DiagramadorBlock>) => void;
@@ -663,6 +664,7 @@ function renderFormattedExpedienteLines(
 export function A4Preview({
   doc,
   zoom,
+  viewMode = "single",
   selectedBlockId,
   onSelectBlock,
   onUpdateBlock,
@@ -810,20 +812,109 @@ export function A4Preview({
               measurer.removeChild(node);
             }
 
-            // Tenta fatiar blocos de texto/listas grandes tanto quando já há conteúdo na página
-            // quanto quando o bloco sozinho é maior que 1 página A4 inteira (ex.: após "Unir todos")!
+            // Tenta fatiar blocos de texto, listas ou tabelas grandes para preencher toda a coluna sem deixar buracos
             const canSliceAct =
               block.type === "act-content" &&
               !block.spanAllColumns &&
               !itemHtml.includes("gazette-pdf-embed") &&
-              !itemHtml.includes("<img") &&
-              !itemHtml.includes("<table");
+              !itemHtml.includes("<img");
 
             if (canSliceAct) {
               const parsed = htmlParser.parseFromString(`<div>${itemHtml}</div>`, "text/html");
               const root = parsed.body.firstElementChild;
               const childEls = root ? Array.from(root.children) : [];
               const baseOffset = item.sliceStart ?? 0;
+
+              // Caso 0: bloco é uma tabela multi-linhas -> flui linha por linha (<tr>) entre páginas!
+              if (
+                childEls.length === 1 &&
+                childEls[0].tagName === "TABLE" &&
+                !childEls[0].classList.contains("gazette-header-box")
+              ) {
+                const tblEl = childEls[0];
+                const allRows = Array.from(tblEl.querySelectorAll("tr"));
+                const theadRow =
+                  tblEl.querySelector("thead tr") ??
+                  (allRows[0]?.querySelector("th") ? allRows[0] : null);
+                const bodyRows = theadRow
+                  ? allRows.filter((r) => r !== theadRow)
+                  : allRows;
+
+                if (bodyRows.length >= 2) {
+                  const probeTbl = document.createElement("table");
+                  Array.from(tblEl.attributes).forEach((attr) =>
+                    probeTbl.setAttribute(attr.name, attr.value)
+                  );
+                  if (theadRow) {
+                    const th = document.createElement("thead");
+                    th.appendChild(theadRow.cloneNode(true));
+                    probeTbl.appendChild(th);
+                  }
+                  const probeBody = document.createElement("tbody");
+                  probeTbl.appendChild(probeBody);
+                  measurer.appendChild(probeTbl);
+
+                  let fitRows = 0;
+                  for (let r = 0; r < bodyRows.length; r++) {
+                    const cloneRow = bodyRows[r].cloneNode(true) as HTMLElement;
+                    probeBody.appendChild(cloneRow);
+                    if (hasOverflow()) {
+                      if (cloneRow.parentNode === probeBody) {
+                        probeBody.removeChild(cloneRow);
+                      }
+                      break;
+                    }
+                    fitRows++;
+                  }
+
+                  if (probeTbl.parentNode === measurer) {
+                    measurer.removeChild(probeTbl);
+                  }
+
+                  if (fitRows === 0 && currentPage.length === 0) {
+                    fitRows = 1;
+                  }
+
+                  if (fitRows >= 1 && fitRows < bodyRows.length) {
+                    const buildTableSlice = (from: number, to: number): string => {
+                      const t = document.createElement("table");
+                      Array.from(tblEl.attributes).forEach((attr) =>
+                        t.setAttribute(attr.name, attr.value)
+                      );
+                      if (theadRow) {
+                        const th = document.createElement("thead");
+                        th.appendChild(theadRow.cloneNode(true));
+                        t.appendChild(th);
+                      }
+                      const tb = document.createElement("tbody");
+                      bodyRows
+                        .slice(from, to)
+                        .forEach((row) => tb.appendChild(row.cloneNode(true)));
+                      t.appendChild(tb);
+                      return t.outerHTML;
+                    };
+
+                    const part1Html = buildTableSlice(0, fitRows);
+                    const part2Html = buildTableSlice(fitRows, bodyRows.length);
+
+                    currentPage.push({
+                      block,
+                      sliceKey: `${block.id}-t${baseOffset}-${baseOffset + fitRows}`,
+                      sliceHtml: part1Html,
+                    });
+                    pages.push(currentPage);
+                    currentPage = [];
+                    measurer.textContent = "";
+
+                    queue.unshift({
+                      block,
+                      sliceKey: `${block.id}-t${baseOffset + fitRows}-${baseOffset + bodyRows.length}`,
+                      sliceHtml: part2Html,
+                    });
+                    continue;
+                  }
+                }
+              }
 
               // Caso A: bloco é uma lista longa (<ol> ou <ul>) -> flui item por item (<li>) mantendo numeração
               if (
@@ -1092,7 +1183,11 @@ export function A4Preview({
       />
 
       <div
-        className="gazette-print-stage flex flex-col items-center gap-6 pb-12 print:block print:gap-0 print:pb-0"
+        className={`gazette-print-stage pb-12 print:block print:gap-0 print:pb-0 ${
+          viewMode === "spread"
+            ? "mx-auto grid w-max grid-cols-1 gap-6 xl:grid-cols-2"
+            : "flex flex-col items-center gap-6"
+        }`}
         style={scaleStyle}
       >
       {/* PÁGINA 1: CAPA PADRÃO (fiel ao 1550.pdf) */}

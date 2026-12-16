@@ -12,6 +12,7 @@ import {
   ArrowDown,
   ArrowUp,
   Bold,
+  BookOpen,
   Check,
   ChevronDown,
   Clock,
@@ -498,6 +499,7 @@ export function EditionLayoutEditor() {
   const [selectedBlockId, setSelectedBlockId] = useState<string | null>("blk-act-1");
   const [totalPagesCount, setTotalPagesCount] = useState<number>(3);
   const [zoom, setZoom] = useState<number>(0.72);
+  const [pageViewMode, setPageViewMode] = useState<"single" | "spread">("single");
   const [importing, setImporting] = useState<"word" | "pdf" | "embed-pdf" | null>(null);
   const [importProgress, setImportProgress] = useState<ImportProgressState | null>(null);
   const [importMode, setImportMode] = useState<"replace" | "cursor" | "append">("replace");
@@ -4720,12 +4722,48 @@ export function EditionLayoutEditor() {
                 </div>
               </div>
 
-              {/* GRUPO 6: PÁGINAS & ZOOM (à direita) */}
+              {/* GRUPO 6: PÁGINAS, 1/2 PÁGS & ZOOM (à direita) */}
               <div className="flex flex-col justify-between pl-2">
                 <div className="flex items-center gap-1.5">
                   <Badge variant="secondary" className="hidden sm:inline-flex">
                     {totalPagesCount} {totalPagesCount === 1 ? "pág." : "págs."}
                   </Badge>
+                  <div
+                    className="flex items-center rounded-xl border border-zinc-200 bg-zinc-50 p-0.5 text-[10.5px] font-semibold"
+                    title="Alternar entre 1 página ou 2 páginas lado a lado (como no InDesign)"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPageViewMode("single");
+                        if (zoom < 0.65) setZoom(0.72);
+                      }}
+                      className={cn(
+                        "rounded-lg px-2 py-0.5 transition",
+                        pageViewMode === "single"
+                          ? "bg-white text-zinc-900 shadow-xs"
+                          : "text-zinc-500 hover:text-zinc-800"
+                      )}
+                    >
+                      1 Pág.
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPageViewMode("spread");
+                        if (zoom > 0.6) setZoom(0.55);
+                      }}
+                      className={cn(
+                        "inline-flex items-center gap-1 rounded-lg px-2 py-0.5 transition",
+                        pageViewMode === "spread"
+                          ? "bg-white text-primary shadow-xs"
+                          : "text-zinc-500 hover:text-zinc-800"
+                      )}
+                    >
+                      <BookOpen className="h-3 w-3" />
+                      2 Págs.
+                    </button>
+                  </div>
                   <div className="flex items-center gap-0.5 rounded-xl border border-zinc-200 bg-zinc-50 px-1 py-0.5">
                     <button
                       type="button"
@@ -4779,6 +4817,7 @@ export function EditionLayoutEditor() {
             <A4Preview
               doc={doc}
               zoom={zoom}
+              viewMode={pageViewMode}
               selectedBlockId={selectedBlockId}
               onSelectBlock={(id) => setSelectedBlockId(id)}
               onUpdateBlock={updateBlock}
