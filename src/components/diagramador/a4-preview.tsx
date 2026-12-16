@@ -764,11 +764,27 @@ export function A4Preview({
           return false;
         };
 
+        const itemHasVisibleContent = (item: PaginatedItem): boolean => {
+          const b = item.block;
+          if (b.type === "section-box" || b.type === "act-category") {
+            return Boolean((b.title || "").trim() || (b.subtitle || "").trim());
+          }
+          const html = item.sliceHtml ?? b.html;
+          if (html.includes("<img") || html.includes("<table")) return true;
+          const plain = html
+            .replace(/<[^>]+>/g, "")
+            .replace(/&nbsp;/gi, " ")
+            .trim();
+          return plain.length > 0;
+        };
+
         const htmlParser = new DOMParser();
-        const queue: PaginatedItem[] = blocks.map((block) => ({
-          block,
-          sliceKey: block.id,
-        }));
+        const queue: PaginatedItem[] = blocks
+          .map((block) => ({
+            block,
+            sliceKey: block.id,
+          }))
+          .filter(itemHasVisibleContent);
 
         let safetySteps = 0;
         const MAX_STEPS = 4000;
@@ -916,14 +932,12 @@ export function A4Preview({
                   measurer.removeChild(probeWrapper);
                 }
 
-                // Se a página já tem conteúdo, exige >= 2 elementos para não deixar título órfão;
-                // se a página está vazia, força ao menos 1 elemento para avançar sempre.
-                const minFit = currentPage.length > 0 ? 2 : 1;
+                // Se coube ao menos 1 elemento, preenche esta página e continua o restante na próxima
                 if (fitCount === 0 && currentPage.length === 0) {
                   fitCount = 1;
                 }
 
-                if (fitCount >= minFit && fitCount < childEls.length) {
+                if (fitCount >= 1 && fitCount < childEls.length) {
                   const part1Html = childEls
                     .slice(0, fitCount)
                     .map((el) => el.outerHTML)
@@ -993,9 +1007,10 @@ export function A4Preview({
         measurer.textContent = "";
 
         if (!cancelled) {
+          const nonEmptyPages = pages.filter((pg) => pg.some(itemHasVisibleContent));
           const finalPages =
-            pages.length > 0
-              ? pages
+            nonEmptyPages.length > 0
+              ? nonEmptyPages
               : [blocks.map((block) => ({ block, sliceKey: block.id }))];
           setPaginatedPages(finalPages);
           const total =
