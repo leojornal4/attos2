@@ -40,6 +40,7 @@ import {
   Redo2,
   RotateCcw,
   Save,
+  Scissors,
   SeparatorHorizontal,
   Sparkles,
   Table2,
@@ -1407,6 +1408,149 @@ export function EditionLayoutEditor() {
       return { ...prev, blocks: updated };
     });
     flashStatus("Bloco unido com o parágrafo abaixo.");
+  }
+
+  function splitBlockAtCursor(id: string) {
+    const container = getActiveA4EditableContainer();
+    const sel = window.getSelection();
+    const range =
+      container &&
+      sel &&
+      sel.rangeCount > 0 &&
+      container.contains(sel.getRangeAt(0).commonAncestorContainer)
+        ? sel.getRangeAt(0)
+        : container &&
+          lastLiveA4RangeRef.current &&
+          container.contains(lastLiveA4RangeRef.current.commonAncestorContainer)
+        ? lastLiveA4RangeRef.current
+        : null;
+
+    setDoc((prev) => {
+      const idx = prev.blocks.findIndex((b) => b.id === id);
+      if (idx < 0) return prev;
+      const curr = prev.blocks[idx];
+      if (curr.type !== "act-content") return prev;
+
+      const parser = new DOMParser();
+      const parsed = parser.parseFromString(`<div>${curr.html}</div>`, "text/html");
+      const root = parsed.body.firstElementChild;
+      if (!root || root.children.length < 2) {
+        flashStatus("Este bloco já possui apenas 1 parágrafo.");
+        return prev;
+      }
+
+      // Determina em qual filho dividir (pelo cursor se disponível, ou no meio do bloco)
+      let splitAfterIndex = Math.floor(root.children.length / 2) - 1;
+      if (container && range && container.getAttribute("data-diagramador-block-id") === id) {
+        let anchor: Node | null = range.endContainer;
+        while (anchor && anchor.parentNode !== container) {
+          anchor = anchor.parentNode;
+        }
+        const domChildren = Array.from(container.children);
+        const foundIdx = anchor instanceof Element ? domChildren.indexOf(anchor) : -1;
+        if (foundIdx >= 0 && foundIdx < domChildren.length - 1) {
+          splitAfterIndex = foundIdx;
+        } else if (foundIdx === domChildren.length - 1 && foundIdx > 0) {
+          splitAfterIndex = foundIdx - 1;
+        }
+      }
+
+      const els = Array.from(root.children);
+      const firstHtml = els
+        .slice(0, splitAfterIndex + 1)
+        .map((e) => e.outerHTML)
+        .join("\n");
+      const secondHtml = els
+        .slice(splitAfterIndex + 1)
+        .map((e) => e.outerHTML)
+        .join("\n");
+
+      if (!firstHtml || !secondHtml) return prev;
+
+      const updated = [...prev.blocks];
+      updated.splice(
+        idx,
+        1,
+        { ...curr, html: firstHtml },
+        {
+          id: `blk-split-${Date.now()}`,
+          type: "act-content",
+          html: secondHtml,
+        }
+      );
+      return { ...prev, blocks: updated };
+    });
+    flashStatus("Bloco separado no ponto selecionado.");
+  }
+
+  function mergeAllTextBlocks() {
+    setDoc((prev) => {
+      const merged: DiagramadorBlock[] = [];
+      for (const block of prev.blocks) {
+        const isPlainText =
+          block.type === "act-content" &&
+          !block.spanAllColumns &&
+          !block.pageBreakBefore &&
+          !block.html.includes("gazette-pdf-embed") &&
+          !block.html.includes("<img") &&
+          !block.html.includes("<table");
+
+        const last = merged[merged.length - 1];
+        const lastIsPlainText =
+          last &&
+          last.type === "act-content" &&
+          !last.spanAllColumns &&
+          !last.pageBreakBefore &&
+          !last.html.includes("gazette-pdf-embed") &&
+          !last.html.includes("<img") &&
+          !last.html.includes("<table");
+
+        if (isPlainText && lastIsPlainText) {
+          last.html = `${last.html}\n${block.html}`;
+        } else {
+          merged.push({ ...block });
+        }
+      }
+      return { ...prev, blocks: merged };
+    });
+    flashStatus("Todos os blocos de texto consecutivos foram unidos.");
+  }
+
+  function splitAllTextBlocks() {
+    if (typeof window === "undefined") return;
+    const parser = new DOMParser();
+    setDoc((prev) => {
+      const expanded: DiagramadorBlock[] = [];
+      for (const block of prev.blocks) {
+        if (
+          block.type !== "act-content" ||
+          block.html.includes("gazette-pdf-embed") ||
+          block.html.includes("<table")
+        ) {
+          expanded.push(block);
+          continue;
+        }
+        const parsed = parser.parseFromString(`<div>${block.html}</div>`, "text/html");
+        const root = parsed.body.firstElementChild;
+        if (!root || root.children.length <= 1) {
+          expanded.push(block);
+          continue;
+        }
+        Array.from(root.children).forEach((child, idx) => {
+          const text = (child.textContent || "").trim();
+          const hasImg = child.outerHTML.includes("<img");
+          if (!text && !hasImg) return;
+          expanded.push({
+            ...block,
+            id: idx === 0 ? block.id : `${block.id}-sp${idx}`,
+            pageBreakBefore: idx === 0 ? block.pageBreakBefore : undefined,
+            html: child.outerHTML,
+          });
+        });
+      }
+      return { ...prev, blocks: expanded };
+    });
+    flashStatus("Todos os blocos de texto foram separados por parágrafo.");
   }
 
   function removeBlock(id: string) {
@@ -3224,6 +3368,24 @@ export function EditionLayoutEditor() {
                   <ImagePlus className="h-3.5 w-3.5" />
                   Inserir Calhau
                 </button>
+                <button
+                  type="button"
+                  onClick={mergeAllTextBlocks}
+                  className="tactile-press flex items-center justify-center gap-1.5 rounded-xl border border-zinc-200 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-zinc-700 hover:bg-zinc-50"
+                  title="Unir todos os blocos de texto consecutivos do documento"
+                >
+                  <Combine className="h-3.5 w-3.5 text-primary" />
+                  Unir todos
+                </button>
+                <button
+                  type="button"
+                  onClick={splitAllTextBlocks}
+                  className="tactile-press flex items-center justify-center gap-1.5 rounded-xl border border-zinc-200 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-zinc-700 hover:bg-zinc-50"
+                  title="Separar todos os blocos de texto em parágrafos individuais"
+                >
+                  <Scissors className="h-3.5 w-3.5 text-zinc-600" />
+                  Separar todos
+                </button>
               </div>
 
               {/* Lista de blocos */}
@@ -4366,17 +4528,47 @@ export function EditionLayoutEditor() {
                       Nova Pág.
                     </button>
                     {selectedBlock?.type === "act-content" && (
-                      <button
-                        type="button"
-                        onMouseDown={(e) => e.preventDefault()}
-                        onClick={() => mergeBlockWithNext(selectedBlock.id)}
-                        className="inline-flex items-center gap-1 rounded-lg border border-zinc-200 bg-zinc-50 px-2 py-1 text-[11px] font-semibold text-zinc-700 transition hover:bg-zinc-100"
-                        title="Unir este bloco com o bloco abaixo"
-                      >
-                        <Combine className="h-3 w-3" />
-                        Unir
-                      </button>
+                      <>
+                        <button
+                          type="button"
+                          onMouseDown={(e) => e.preventDefault()}
+                          onClick={() => mergeBlockWithNext(selectedBlock.id)}
+                          className="inline-flex items-center gap-1 rounded-lg border border-zinc-200 bg-zinc-50 px-2 py-1 text-[11px] font-semibold text-zinc-700 transition hover:bg-zinc-100"
+                          title="Unir este bloco com o bloco abaixo"
+                        >
+                          <Combine className="h-3 w-3" />
+                          Unir
+                        </button>
+                        <button
+                          type="button"
+                          onMouseDown={(e) => e.preventDefault()}
+                          onClick={() => splitBlockAtCursor(selectedBlock.id)}
+                          className="inline-flex items-center gap-1 rounded-lg border border-zinc-200 bg-zinc-50 px-2 py-1 text-[11px] font-semibold text-zinc-700 transition hover:bg-zinc-100"
+                          title="Separar este bloco no parágrafo clicado"
+                        >
+                          <Scissors className="h-3 w-3" />
+                          Separar
+                        </button>
+                      </>
                     )}
+                    <select
+                      aria-label="Ações em massa nos quadros"
+                      defaultValue=""
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        if (val === "merge-all") mergeAllTextBlocks();
+                        if (val === "split-all") splitAllTextBlocks();
+                        e.target.value = "";
+                      }}
+                      className="h-7 rounded-lg border border-zinc-200 bg-zinc-50 px-1.5 text-[11px] font-medium text-zinc-700 outline-none hover:bg-white"
+                      title="Unir todos ou separar todos os quadros de texto do documento"
+                    >
+                      <option value="" disabled>
+                        Todos
+                      </option>
+                      <option value="merge-all">Unir todos</option>
+                      <option value="split-all">Separar todos</option>
+                    </select>
                     {selectedBlock && (
                       <button
                         type="button"
