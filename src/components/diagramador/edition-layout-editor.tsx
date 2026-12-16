@@ -13,6 +13,7 @@ import {
   ArrowUp,
   Bold,
   Check,
+  ChevronDown,
   Clock,
   Columns2,
   Columns3,
@@ -114,6 +115,51 @@ function formatEtaRemaining(elapsedMs: number, progressFraction: number): string
   const mins = Math.floor(remainingSec / 60);
   const secs = remainingSec % 60;
   return secs > 0 ? `~${mins} min ${secs}s restantes` : `~${mins} min restantes`;
+}
+
+function AccordionCard({
+  title,
+  summary,
+  defaultOpen = false,
+  children,
+}: {
+  title: string;
+  summary?: string;
+  defaultOpen?: boolean;
+  children: React.ReactNode;
+}) {
+  const [open, setOpen] = useState(defaultOpen);
+  return (
+    <div className="rounded-xl border border-zinc-200/80 bg-zinc-50/60 transition-colors">
+      <button
+        type="button"
+        onClick={() => setOpen((v) => !v)}
+        className="flex w-full items-center justify-between gap-2 px-3 py-2.5 text-left"
+      >
+        <span className="text-[11px] font-semibold uppercase tracking-wider text-zinc-600">
+          {title}
+        </span>
+        <span className="flex shrink-0 items-center gap-1.5">
+          {summary && !open && (
+            <span className="rounded-md bg-white px-1.5 py-0.5 text-[10px] font-medium text-zinc-500 shadow-xs">
+              {summary}
+            </span>
+          )}
+          <ChevronDown
+            className={cn(
+              "h-3.5 w-3.5 text-zinc-400 transition-transform duration-200",
+              open && "rotate-180 text-zinc-700"
+            )}
+          />
+        </span>
+      </button>
+      {open && (
+        <div className="animate-fade-in space-y-2.5 border-t border-zinc-200/70 px-3 pb-3 pt-2.5">
+          {children}
+        </div>
+      )}
+    </div>
+  );
 }
 
 function RichBlockEditor({
@@ -2883,12 +2929,12 @@ export function EditionLayoutEditor() {
                 />
               </div>
 
-              {/* Margem das Marcações (Numeral e Pontos) */}
-              <div className="space-y-2.5 rounded-xl border border-zinc-200/80 bg-zinc-50/60 p-3">
-                <div className="flex items-center justify-between gap-2">
-                  <p className="text-[11px] font-semibold uppercase tracking-wider text-zinc-500">
-                    Margem das Marcações
-                  </p>
+              {/* Margem das Marcações (Numeral e Pontos) — Acordeon */}
+              <AccordionCard
+                title="Margem das Marcações"
+                summary={`${doc.settings.orderedListIndentPx ?? 22}px · ${doc.settings.unorderedListIndentPx ?? 18}px`}
+              >
+                <div className="flex justify-end">
                   <button
                     type="button"
                     onClick={() =>
@@ -2898,10 +2944,10 @@ export function EditionLayoutEditor() {
                         textAlign: "justify",
                       })
                     }
-                    className="rounded-md border border-zinc-200 bg-white px-1.5 py-0.5 text-[10px] font-semibold text-zinc-700 hover:border-primary hover:text-primary"
+                    className="rounded-md border border-zinc-200 bg-white px-2 py-0.5 text-[10.5px] font-semibold text-zinc-700 hover:border-primary hover:text-primary"
                     title="Zerar recuo de todas as listas numeradas e com pontos (justificadas)"
                   >
-                    0 px (Justif.)
+                    Zerar todas (0 px · Justif.)
                   </button>
                 </div>
 
@@ -2964,14 +3010,13 @@ export function EditionLayoutEditor() {
                     className="w-full accent-primary"
                   />
                 </div>
-              </div>
+              </AccordionCard>
 
-              {/* Estilo das Tabelas (Fonte, Alinhamento e Espaçamentos) */}
-              <div className="space-y-2.5 rounded-xl border border-zinc-200/80 bg-zinc-50/60 p-3">
-                <p className="text-[11px] font-semibold uppercase tracking-wider text-zinc-500">
-                  Tabelas (Texto &amp; Espaçamento)
-                </p>
-
+              {/* Estilo das Tabelas — Acordeon */}
+              <AccordionCard
+                title="Tabelas (Texto & Espaçamento)"
+                summary={`${(doc.settings.tableFontSizePt ?? 8).toFixed(1)} pt`}
+              >
                 <div className="space-y-1">
                   <div className="flex items-center justify-between text-[11px] text-zinc-600">
                     <span>Tamanho da fonte</span>
@@ -3080,14 +3125,13 @@ export function EditionLayoutEditor() {
                     className="w-full accent-primary"
                   />
                 </div>
-              </div>
+              </AccordionCard>
 
-              {/* Padrão das Caixas de Título / Secretaria */}
-              <div className="space-y-2.5 rounded-xl border border-zinc-200/80 bg-zinc-50/60 p-3">
-                <p className="text-[11px] font-semibold uppercase tracking-wider text-zinc-500">
-                  Padrão das Caixas (Secretaria / Ato)
-                </p>
-
+              {/* Padrão das Caixas de Título / Secretaria — Acordeon */}
+              <AccordionCard
+                title="Padrão das Caixas (Secretaria / Ato)"
+                summary={`${(doc.settings.boxFontSizePt ?? 9.5).toFixed(1)} pt`}
+              >
                 <div className="grid grid-cols-4 gap-1">
                   {(
                     [
@@ -3190,7 +3234,7 @@ export function EditionLayoutEditor() {
                   <Wand2 className="h-3.5 w-3.5 text-primary" />
                   Padronizar todas as caixas
                 </Button>
-              </div>
+              </AccordionCard>
 
               {/* Alinhamento */}
               <div className="space-y-1.5">
@@ -3232,12 +3276,11 @@ export function EditionLayoutEditor() {
                 </div>
               </div>
 
-              {/* Margens da Página (visíveis direto) */}
-              <div className="space-y-2.5 rounded-xl border border-zinc-200/80 bg-zinc-50/60 p-3">
-                <p className="text-[11px] font-semibold uppercase tracking-wider text-zinc-500">
-                  Margens da Página
-                </p>
-
+              {/* Margens da Página — Acordeon */}
+              <AccordionCard
+                title="Margens da Página"
+                summary={`${doc.settings.marginHorizontalMm ?? doc.settings.marginMm}×${doc.settings.marginVerticalMm ?? doc.settings.marginMm} mm`}
+              >
                 <div className="space-y-1">
                   <div className="flex justify-between text-[11px] text-zinc-600">
                     <span>Laterais (Esq. / Dir.)</span>
@@ -3307,7 +3350,7 @@ export function EditionLayoutEditor() {
                     className="h-4 w-4 rounded accent-primary"
                   />
                 </label>
-              </div>
+              </AccordionCard>
             </div>
           )}
 
@@ -3727,12 +3770,11 @@ export function EditionLayoutEditor() {
                 />
               </div>
 
-              {/* Tipografia, Tamanhos e Espaçamento da Capa */}
-              <div className="space-y-2.5 rounded-xl border border-zinc-200/80 bg-zinc-50/60 p-3">
-                <p className="text-[11px] font-semibold uppercase tracking-wider text-zinc-500">
-                  Tamanhos &amp; Espaçamento da Capa
-                </p>
-
+              {/* Tipografia, Tamanhos e Espaçamento da Capa — Acordeon */}
+              <AccordionCard
+                title="Tamanhos & Espaçamento da Capa"
+                summary={`${doc.settings.coverTitleSizePt ?? 52} pt`}
+              >
                 <div className="space-y-1">
                   <div className="flex justify-between text-[11px] text-zinc-600">
                     <span>Cabeçalho (Estado/Prefeitura)</span>
@@ -3892,14 +3934,13 @@ export function EditionLayoutEditor() {
                     className="w-full accent-primary"
                   />
                 </div>
-              </div>
+              </AccordionCard>
 
-              {/* Tamanhos do Cabeçalho das Páginas & Expediente (Pág. 2) */}
-              <div className="space-y-2.5 rounded-xl border border-zinc-200/80 bg-zinc-50/60 p-3">
-                <p className="text-[11px] font-semibold uppercase tracking-wider text-zinc-500">
-                  Cabeçalho &amp; Expediente (Pág. 2)
-                </p>
-
+              {/* Tamanhos do Cabeçalho das Páginas & Expediente (Pág. 2) — Acordeon */}
+              <AccordionCard
+                title="Cabeçalho & Expediente (Pág. 2)"
+                summary={`${(doc.settings.expedienteBodySizePt ?? 7.6).toFixed(1)} pt`}
+              >
                 <div className="space-y-1">
                   <div className="flex justify-between text-[11px] text-zinc-600">
                     <span>Texto do cabeçalho superior</span>
@@ -4019,7 +4060,7 @@ export function EditionLayoutEditor() {
                     className="w-full accent-primary"
                   />
                 </div>
-              </div>
+              </AccordionCard>
 
               {/* Brasão Oficial */}
               <div className="space-y-2 rounded-xl border border-zinc-200/80 bg-zinc-50/60 p-3">
