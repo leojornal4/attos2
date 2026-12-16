@@ -765,41 +765,51 @@ export function A4Preview({
         };
 
         const htmlParser = new DOMParser();
+        const queue: PaginatedItem[] = blocks.map((block) => ({
+          block,
+          sliceKey: block.id,
+        }));
 
-        for (let i = 0; i < blocks.length; i++) {
-          const block = blocks[i];
-          const node = allNodes[i];
+        let safetySteps = 0;
+        const MAX_STEPS = 4000;
 
-          // Quebra manual de página solicitada pelo usuário antes deste bloco
-          if (block.pageBreakBefore && currentPage.length > 0) {
+        while (queue.length > 0 && safetySteps < MAX_STEPS) {
+          safetySteps++;
+          const item = queue.shift()!;
+          const { block } = item;
+          const itemHtml = item.sliceHtml ?? block.html;
+          const node = createMeasurementNodeForBlock(block, itemHtml);
+
+          // Quebra manual de página solicitada pelo usuário antes deste bloco (apenas na primeira fatia)
+          if (block.pageBreakBefore && !item.sliceHtml && currentPage.length > 0) {
             pages.push(currentPage);
-            currentPage = [{ block, sliceKey: block.id }];
+            currentPage = [];
             measurer.textContent = "";
-            measurer.appendChild(node);
-            continue;
           }
 
           measurer.appendChild(node);
 
-          if (currentPage.length > 0 && hasOverflow()) {
+          if (hasOverflow()) {
             if (node.parentNode === measurer) {
               measurer.removeChild(node);
             }
 
-            // Tenta fluir parcialmente os parágrafos deste ato no espaço livre da página atual antes de continuar na próxima!
+            // Tenta fatiar blocos de texto/listas grandes tanto quando já há conteúdo na página
+            // quanto quando o bloco sozinho é maior que 1 página A4 inteira (ex.: após "Unir todos")!
             const canSliceAct =
               block.type === "act-content" &&
               !block.spanAllColumns &&
-              !block.html.includes("gazette-pdf-embed") &&
-              !block.html.includes("<img") &&
-              !block.html.includes("<table");
+              !itemHtml.includes("gazette-pdf-embed") &&
+              !itemHtml.includes("<img") &&
+              !itemHtml.includes("<table");
 
             if (canSliceAct) {
-              const parsed = htmlParser.parseFromString(`<div>${block.html}</div>`, "text/html");
+              const parsed = htmlParser.parseFromString(`<div>${itemHtml}</div>`, "text/html");
               const root = parsed.body.firstElementChild;
               const childEls = root ? Array.from(root.children) : [];
+              const baseOffset = item.sliceStart ?? 0;
 
-              // Caso A: bloco é uma lista longa (<ol> ou <ul>) -> flui item por item (<li>) mantendo numeração!
+              // Caso A: bloco é uma lista longa (<ol> ou <ul>) -> flui item por item (<li>) mantendo numeração
               if (
                 childEls.length === 1 &&
                 (childEls[0].tagName === "OL" || childEls[0].tagName === "UL")
@@ -836,6 +846,11 @@ export function A4Preview({
                     measurer.removeChild(probeList);
                   }
 
+                  // Se a página está vazia e nem o 1º item coube, força ao menos 1 item para evitar loop infinito
+                  if (fitCount === 0 && currentPage.length === 0) {
+                    fitCount = 1;
+                  }
+
                   if (fitCount >= 1 && fitCount < listItems.length) {
                     const buildListSlice = (from: number, to: number): string => {
                       const l = document.createElement(listTag);
@@ -856,32 +871,31 @@ export function A4Preview({
 
                     currentPage.push({
                       block,
-                      sliceKey: `${block.id}-l0-${fitCount}`,
+                      sliceKey: `${block.id}-l${baseOffset}-${baseOffset + fitCount}`,
                       sliceHtml: part1Html,
-                      sliceStart: 0,
-                      sliceEnd: fitCount,
+                      sliceStart: baseOffset,
+                      sliceEnd: baseOffset + fitCount,
                       sliceListTag: listTag,
                     });
                     pages.push(currentPage);
-
-                    const remainderItem: PaginatedItem = {
-                      block,
-                      sliceKey: `${block.id}-l${fitCount}-${listItems.length}`,
-                      sliceHtml: part2Html,
-                      sliceStart: fitCount,
-                      sliceEnd: listItems.length,
-                      sliceListTag: listTag,
-                    };
-                    currentPage = [remainderItem];
+                    currentPage = [];
                     measurer.textContent = "";
-                    measurer.appendChild(createMeasurementNodeForBlock(block, part2Html));
+
+                    queue.unshift({
+                      block,
+                      sliceKey: `${block.id}-l${baseOffset + fitCount}-${baseOffset + listItems.length}`,
+                      sliceHtml: part2Html,
+                      sliceStart: baseOffset + fitCount,
+                      sliceEnd: baseOffset + listItems.length,
+                      sliceListTag: listTag,
+                    });
                     continue;
                   }
                 }
               }
 
-              // Caso B: bloco com múltiplos parágrafos -> flui parágrafo por parágrafo
-              if (childEls.length >= 3) {
+              // Caso B: bloco com múltiplos elementos (<p>, <ul>, <ol>, etc.) -> flui continuamente entre quantas páginas forem necessárias!
+              if (childEls.length >= 2) {
                 const probeWrapper = document.createElement("div");
                 measurer.appendChild(probeWrapper);
 
@@ -902,8 +916,14 @@ export function A4Preview({
                   measurer.removeChild(probeWrapper);
                 }
 
-                // Só divide o ato entre páginas se couberem pelo menos 2 parágrafos na página atual (evita título órfão)
-                if (fitCount >= 2 && fitCount < childEls.length) {
+                // Se a página já tem conteúdo, exige >= 2 elementos para não deixar título órfão;
+                // se a página está vazia, força ao menos 1 elemento para avançar sempre.
+                const minFit = currentPage.length > 0 ? 2 : 1;
+                if (fitCount === 0 && currentPage.length === 0) {
+                  fitCount = 1;
+                }
+
+                if (fitCount >= minFit && fitCount < childEls.length) {
                   const part1Html = childEls
                     .slice(0, fitCount)
                     .map((el) => el.outerHTML)
@@ -915,49 +935,54 @@ export function A4Preview({
 
                   currentPage.push({
                     block,
-                    sliceKey: `${block.id}-s0-${fitCount}`,
+                    sliceKey: `${block.id}-s${baseOffset}-${baseOffset + fitCount}`,
                     sliceHtml: part1Html,
-                    sliceStart: 0,
-                    sliceEnd: fitCount,
+                    sliceStart: baseOffset,
+                    sliceEnd: baseOffset + fitCount,
                   });
                   pages.push(currentPage);
-
-                  const remainderItem: PaginatedItem = {
-                    block,
-                    sliceKey: `${block.id}-s${fitCount}-${childEls.length}`,
-                    sliceHtml: part2Html,
-                    sliceStart: fitCount,
-                    sliceEnd: childEls.length,
-                  };
-                  currentPage = [remainderItem];
+                  currentPage = [];
                   measurer.textContent = "";
-                  measurer.appendChild(createMeasurementNodeForBlock(block, part2Html));
+
+                  queue.unshift({
+                    block,
+                    sliceKey: `${block.id}-s${baseOffset + fitCount}-${baseOffset + childEls.length}`,
+                    sliceHtml: part2Html,
+                    sliceStart: baseOffset + fitCount,
+                    sliceEnd: baseOffset + childEls.length,
+                  });
                   continue;
                 }
               }
             }
 
-            // Evita deixar cabeçalho de secretaria/categoria ou título curto órfão no fim da página
-            const carried: PaginatedItem[] = [];
-            while (
-              currentPage.length > 1 &&
-              carried.length < 3 &&
-              !currentPage[currentPage.length - 1].sliceHtml &&
-              isShortHeadingBlock(currentPage[currentPage.length - 1].block)
-            ) {
-              const popped = currentPage.pop();
-              if (popped) carried.unshift(popped);
+            // Se não deu para fatiar e a página atual já tinha itens, fecha a página atual e tenta este item na próxima
+            if (currentPage.length > 0) {
+              const carried: PaginatedItem[] = [];
+              while (
+                currentPage.length > 1 &&
+                carried.length < 3 &&
+                !currentPage[currentPage.length - 1].sliceHtml &&
+                isShortHeadingBlock(currentPage[currentPage.length - 1].block)
+              ) {
+                const popped = currentPage.pop();
+                if (popped) carried.unshift(popped);
+              }
+
+              pages.push(currentPage);
+              currentPage = [];
+              measurer.textContent = "";
+
+              // Recoloca os cabeçalhos carregados + este item na frente da fila para a nova página
+              queue.unshift(...carried, item);
+              continue;
             }
 
-            pages.push(currentPage);
-            currentPage = [...carried, { block, sliceKey: block.id }];
-            measurer.textContent = "";
-            for (const item of carried) {
-              measurer.appendChild(createMeasurementNodeForBlock(item.block, item.sliceHtml));
-            }
+            // Página vazia e item indivisível maior que 1 página: coloca mesmo assim para não perder nada
+            currentPage.push(item);
             measurer.appendChild(node);
           } else {
-            currentPage.push({ block, sliceKey: block.id });
+            currentPage.push(item);
           }
         }
 
