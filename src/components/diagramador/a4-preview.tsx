@@ -870,6 +870,8 @@ export function A4Preview({
     "--gazette-ementa-indent": `${settings.ementaIndentPercent ?? 35}%`,
     "--gazette-ol-indent": `${settings.orderedListIndentPx ?? 22}px`,
     "--gazette-ul-indent": `${settings.unorderedListIndentPx ?? 18}px`,
+    "--gazette-ol-pos": (settings.orderedListIndentPx ?? 22) === 0 ? "inside" : "outside",
+    "--gazette-ul-pos": (settings.unorderedListIndentPx ?? 18) === 0 ? "inside" : "outside",
     "--gazette-li-gap": `${settings.listItemGapPx ?? 3}px`,
     "--gazette-tbl-font": `${settings.tableFontSizePt ?? 8}pt`,
     "--gazette-tbl-py": `${settings.tableCellPaddingY ?? 3}px`,

@@ -1781,30 +1781,113 @@ export function EditionLayoutEditor() {
     syncActiveA4Container(container);
   }
 
+  function findA4SelectedLists(container: HTMLElement): (HTMLUListElement | HTMLOListElement)[] {
+    const sel = window.getSelection();
+    let range: Range | null =
+      sel && sel.rangeCount > 0 && container.contains(sel.getRangeAt(0).commonAncestorContainer)
+        ? sel.getRangeAt(0)
+        : null;
+    if (
+      !range &&
+      lastLiveA4RangeRef.current &&
+      container.contains(lastLiveA4RangeRef.current.commonAncestorContainer)
+    ) {
+      range = lastLiveA4RangeRef.current;
+    }
+    if (!range) return [];
+
+    const found = new Set<HTMLUListElement | HTMLOListElement>();
+    const climb = (node: Node | null) => {
+      let curr: Node | null = node;
+      while (curr && curr !== container) {
+        if (curr instanceof HTMLUListElement || curr instanceof HTMLOListElement) {
+          found.add(curr);
+        }
+        curr = curr.parentNode;
+      }
+    };
+    climb(range.startContainer);
+    climb(range.endContainer);
+
+    container.querySelectorAll("ul, ol").forEach((el) => {
+      if (
+        (el instanceof HTMLUListElement || el instanceof HTMLOListElement) &&
+        range &&
+        range.intersectsNode(el)
+      ) {
+        found.add(el);
+      }
+    });
+
+    return Array.from(found);
+  }
+
+  function applyExactIndentToSelection(value: string) {
+    const container = getActiveA4EditableContainer();
+    if (!container) return;
+
+    const lists = findA4SelectedLists(container);
+    const isZeroJustify = value === "0-justify";
+
+    if (lists.length > 0) {
+      for (const list of lists) {
+        if (isZeroJustify || value === "0px" || value === "0%") {
+          list.style.paddingLeft = "0px";
+          list.style.listStylePosition = "inside";
+          if (isZeroJustify) {
+            list.style.textAlign = "justify";
+            list.querySelectorAll<HTMLElement>("li").forEach((li) => {
+              li.style.textAlign = "justify";
+            });
+          }
+        } else {
+          list.style.paddingLeft = value;
+          list.style.listStylePosition = "outside";
+        }
+      }
+      syncActiveA4Container(container);
+      return;
+    }
+
+    const paragraphs = getA4SelectedParagraphs(container);
+    if (paragraphs.length === 0) return;
+
+    for (const p of paragraphs) {
+      if (isZeroJustify || value === "0px" || value === "0%") {
+        p.classList.remove("gazette-ementa");
+        p.style.marginLeft = "0px";
+        if (isZeroJustify) {
+          p.style.textAlign = "justify";
+        }
+      } else {
+        p.classList.remove("gazette-ementa");
+        p.style.marginLeft = value;
+      }
+    }
+    syncActiveA4Container(container);
+  }
+
   function adjustA4Indent(deltaPercent: number) {
     const container = getActiveA4EditableContainer();
     if (!container) return;
 
-    // Se o cursor estiver dentro de uma lista (<ul> ou <ol>), ajusta a margem (padding-left) dessa lista específica
-    const sel = window.getSelection();
-    if (sel && sel.rangeCount > 0) {
-      let node: Node | null = sel.anchorNode;
-      while (node && node !== container) {
-        if (node instanceof HTMLUListElement || node instanceof HTMLOListElement) {
-          const defaultPx =
-            node.tagName === "OL"
-              ? doc.settings.orderedListIndentPx ?? 22
-              : doc.settings.unorderedListIndentPx ?? 18;
-          const currentInline = parseFloat(node.style.paddingLeft);
-          const base = Number.isFinite(currentInline) ? currentInline : defaultPx;
-          const stepPx = deltaPercent > 0 ? 4 : -4;
-          const nextPx = Math.max(8, Math.min(64, Math.round(base + stepPx)));
-          node.style.paddingLeft = `${nextPx}px`;
-          syncActiveA4Container(container);
-          return;
-        }
-        node = node.parentNode;
+    // Se o cursor estiver dentro de uma lista (<ul> ou <ol>), ajusta a margem (padding-left) dessa lista (permite até 0px!)
+    const lists = findA4SelectedLists(container);
+    if (lists.length > 0) {
+      for (const list of lists) {
+        const defaultPx =
+          list.tagName === "OL"
+            ? doc.settings.orderedListIndentPx ?? 22
+            : doc.settings.unorderedListIndentPx ?? 18;
+        const currentInline = parseFloat(list.style.paddingLeft);
+        const base = Number.isFinite(currentInline) ? currentInline : defaultPx;
+        const stepPx = deltaPercent > 0 ? 4 : -4;
+        const nextPx = Math.max(0, Math.min(64, Math.round(base + stepPx)));
+        list.style.paddingLeft = `${nextPx}px`;
+        list.style.listStylePosition = nextPx === 0 ? "inside" : "outside";
       }
+      syncActiveA4Container(container);
+      return;
     }
 
     const paragraphs = getA4SelectedParagraphs(container);
@@ -2587,9 +2670,25 @@ export function EditionLayoutEditor() {
 
               {/* Margem das Marcações (Numeral e Pontos) */}
               <div className="space-y-2.5 rounded-xl border border-zinc-200/80 bg-zinc-50/60 p-3">
-                <p className="text-[11px] font-semibold uppercase tracking-wider text-zinc-500">
-                  Margem das Marcações (Listas)
-                </p>
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-[11px] font-semibold uppercase tracking-wider text-zinc-500">
+                    Margem das Marcações
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      updateSettings({
+                        orderedListIndentPx: 0,
+                        unorderedListIndentPx: 0,
+                        textAlign: "justify",
+                      })
+                    }
+                    className="rounded-md border border-zinc-200 bg-white px-1.5 py-0.5 text-[10px] font-semibold text-zinc-700 hover:border-primary hover:text-primary"
+                    title="Zerar recuo de todas as listas numeradas e com pontos (justificadas)"
+                  >
+                    0 px (Justif.)
+                  </button>
+                </div>
 
                 <div className="space-y-1">
                   <div className="flex items-center justify-between text-[11px] text-zinc-600">
@@ -2600,7 +2699,7 @@ export function EditionLayoutEditor() {
                   </div>
                   <input
                     type="range"
-                    min={8}
+                    min={0}
                     max={48}
                     step={2}
                     value={doc.settings.orderedListIndentPx ?? 22}
@@ -2620,7 +2719,7 @@ export function EditionLayoutEditor() {
                   </div>
                   <input
                     type="range"
-                    min={8}
+                    min={0}
                     max={48}
                     step={2}
                     value={doc.settings.unorderedListIndentPx ?? 18}
@@ -4070,10 +4169,39 @@ export function EditionLayoutEditor() {
                 onMouseDown={(e) => e.preventDefault()}
                 onClick={() => adjustA4Indent(5)}
                 className="rounded-lg p-1.5 text-zinc-700 hover:bg-zinc-100"
-                title="Aumentar recuo (+5%)"
+                title="Aumentar recuo (+5% ou +4px em listas)"
               >
                 <IndentIncrease className="h-3.5 w-3.5" />
               </button>
+              <select
+                aria-label="Recuo exato da seleção"
+                defaultValue=""
+                onChange={(e) => {
+                  const val = e.target.value;
+                  if (val) applyExactIndentToSelection(val);
+                  e.target.value = "";
+                }}
+                className="h-7 rounded-lg border border-zinc-200 bg-zinc-50 px-1.5 text-[11px] font-medium text-zinc-700 outline-none hover:bg-white"
+                title="Escolher recuo exato (0 justificado, px ou %) para listas e parágrafos selecionados"
+              >
+                <option value="" disabled>
+                  Recuo
+                </option>
+                <option value="0-justify">0 (Justificado)</option>
+                <option value="0px">0 px</option>
+                <option value="8px">8 px</option>
+                <option value="14px">14 px</option>
+                <option value="18px">18 px</option>
+                <option value="22px">22 px</option>
+                <option value="28px">28 px</option>
+                <option value="36px">36 px</option>
+                <option value="10%">10%</option>
+                <option value="20%">20%</option>
+                <option value="30%">30%</option>
+                <option value="35%">35%</option>
+                <option value="40%">40%</option>
+                <option value="50%">50%</option>
+              </select>
               <span className="mx-1 h-4 w-px bg-zinc-200" />
               <button
                 type="button"

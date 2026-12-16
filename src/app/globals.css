@@ -164,11 +164,13 @@
 
 .gazette-content ul {
   list-style-type: disc;
+  list-style-position: var(--gazette-ul-pos, outside);
   padding-left: var(--gazette-ul-indent, 18px);
 }
 
 .gazette-content ol {
   list-style-type: decimal;
+  list-style-position: var(--gazette-ol-pos, outside);
   padding-left: var(--gazette-ol-indent, 22px);
 }
 
