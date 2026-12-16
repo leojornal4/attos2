@@ -1534,7 +1534,12 @@ export function EditionLayoutEditor() {
   function mergeAllTextBlocks() {
     setDoc((prev) => {
       const merged: DiagramadorBlock[] = [];
-      for (const block of prev.blocks) {
+      for (const rawBlock of prev.blocks) {
+        // Remove quebras manuais antigas para que tudo flua continuamente sem espaços em branco
+        const block: DiagramadorBlock = rawBlock.pageBreakBefore
+          ? { ...rawBlock, pageBreakBefore: false }
+          : { ...rawBlock };
+
         // Descarta blocos completamente vazios durante a união
         if (block.type === "act-content") {
           const hasMedia = block.html.includes("<img") || block.html.includes("<table");
@@ -1545,43 +1550,32 @@ export function EditionLayoutEditor() {
           if (!hasMedia && plain.length === 0) continue;
         }
 
-        const isListOnlyBlock =
+        // Pode unir textos, listas e tabelas comuns em fluxo contínuo (o paginador A4 fatia automaticamente!)
+        const isFlowableContent =
           block.type === "act-content" &&
-          /^\s*<(ol|ul)\b[\s\S]*<\/(ol|ul)>\s*$/i.test(block.html);
-
-        const isPlainText =
-          block.type === "act-content" &&
-          !isListOnlyBlock &&
           !block.spanAllColumns &&
-          !block.pageBreakBefore &&
           !block.html.includes("gazette-pdf-embed") &&
-          !block.html.includes("<img") &&
-          !block.html.includes("<table");
+          !block.html.includes("<img");
 
         const last = merged[merged.length - 1];
-        const lastIsListOnly =
+        const lastIsFlowable =
           last &&
           last.type === "act-content" &&
-          /^\s*<(ol|ul)\b[\s\S]*<\/(ol|ul)>\s*$/i.test(last.html);
-        const lastIsPlainText =
-          last &&
-          last.type === "act-content" &&
-          !lastIsListOnly &&
           !last.spanAllColumns &&
-          !last.pageBreakBefore &&
           !last.html.includes("gazette-pdf-embed") &&
-          !last.html.includes("<img") &&
-          !last.html.includes("<table");
+          !last.html.includes("<img");
 
-        if (isPlainText && lastIsPlainText) {
+        if (isFlowableContent && lastIsFlowable) {
           last.html = `${last.html}\n${block.html}`;
         } else {
-          merged.push({ ...block });
+          merged.push(block);
         }
       }
       return { ...prev, blocks: merged };
     });
-    flashStatus("Todos os blocos de texto foram unidos e blocos vazios limpos.");
+    flashStatus(
+      "Todos os quadros unidos em fluxo contínuo automático (textos, listas e tabelas preenchidos sem espaços vazios)."
+    );
   }
 
   function splitAllTextBlocks() {

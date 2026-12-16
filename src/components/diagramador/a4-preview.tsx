@@ -276,6 +276,8 @@ interface PaginatedItem {
   sliceStart?: number;
   sliceEnd?: number;
   sliceListTag?: "ol" | "ul";
+  sliceKind?: "children" | "list" | "table";
+  sliceParentChildIndex?: number;
 }
 
 function spliceBlockHtmlSlice(
@@ -283,7 +285,9 @@ function spliceBlockHtmlSlice(
   sliceStart: number,
   sliceEnd: number,
   nextSliceHtml: string,
-  sliceListTag?: "ol" | "ul"
+  sliceListTag?: "ol" | "ul",
+  sliceKind?: "children" | "list" | "table",
+  sliceParentChildIndex?: number
 ): string {
   if (typeof window === "undefined") return fullHtml;
   const parser = new DOMParser();
@@ -291,8 +295,63 @@ function spliceBlockHtmlSlice(
   const root = parsed.body.firstElementChild;
   if (!root) return nextSliceHtml;
 
-  if (sliceListTag && root.children.length === 1 && root.children[0].tagName.toLowerCase() === sliceListTag) {
-    const listEl = root.children[0];
+  const targetIdx = sliceParentChildIndex ?? 0;
+
+  if (
+    (sliceKind === "table") &&
+    root.children[targetIdx] &&
+    root.children[targetIdx].tagName === "TABLE"
+  ) {
+    const tblEl = root.children[targetIdx];
+    const allRows = Array.from(tblEl.querySelectorAll("tr"));
+    const theadRow =
+      tblEl.querySelector("thead tr") ??
+      (allRows[0]?.querySelector("th") ? allRows[0] : null);
+    const bodyRows = theadRow ? allRows.filter((r) => r !== theadRow) : allRows;
+
+    const editedDoc = parser.parseFromString(`<div>${nextSliceHtml}</div>`, "text/html");
+    const editedTbl = editedDoc.body.firstElementChild?.querySelector("table");
+    if (!editedTbl) return fullHtml;
+
+    const editedAllRows = Array.from(editedTbl.querySelectorAll("tr"));
+    const editedTheadRow =
+      editedTbl.querySelector("thead tr") ??
+      (theadRow && editedAllRows[0]?.querySelector("th") ? editedAllRows[0] : null);
+    const editedBodyRows = editedTheadRow
+      ? editedAllRows.filter((r) => r !== editedTheadRow)
+      : editedAllRows;
+
+    const rebuilt = parsed.createElement("table");
+    Array.from(tblEl.attributes).forEach((attr) =>
+      rebuilt.setAttribute(attr.name, attr.value)
+    );
+    const finalThead = editedTheadRow ?? theadRow;
+    if (finalThead) {
+      const th = parsed.createElement("thead");
+      th.appendChild(finalThead.cloneNode(true));
+      rebuilt.appendChild(th);
+    }
+    const tb = parsed.createElement("tbody");
+    bodyRows.slice(0, sliceStart).forEach((r) => tb.appendChild(r.cloneNode(true)));
+    editedBodyRows.forEach((r) => tb.appendChild(r.cloneNode(true)));
+    bodyRows.slice(sliceEnd).forEach((r) => tb.appendChild(r.cloneNode(true)));
+    rebuilt.appendChild(tb);
+
+    if (sliceParentChildIndex === undefined && root.children.length === 1) {
+      return rebuilt.outerHTML;
+    }
+    const children = Array.from(root.children);
+    const before = children.slice(0, targetIdx).map((el) => el.outerHTML).join("\n");
+    const after = children.slice(targetIdx + 1).map((el) => el.outerHTML).join("\n");
+    return [before, rebuilt.outerHTML, after].filter(Boolean).join("\n");
+  }
+
+  if (
+    sliceListTag &&
+    root.children[targetIdx] &&
+    root.children[targetIdx].tagName.toLowerCase() === sliceListTag
+  ) {
+    const listEl = root.children[targetIdx];
     const origItems = Array.from(listEl.children);
     const editedDoc = parser.parseFromString(`<div>${nextSliceHtml}</div>`, "text/html");
     const editedList = editedDoc.body.firstElementChild?.querySelector(sliceListTag);
@@ -305,7 +364,14 @@ function spliceBlockHtmlSlice(
     origItems.slice(0, sliceStart).forEach((li) => rebuilt.appendChild(li.cloneNode(true)));
     editedItems.forEach((li) => rebuilt.appendChild(li.cloneNode(true)));
     origItems.slice(sliceEnd).forEach((li) => rebuilt.appendChild(li.cloneNode(true)));
-    return rebuilt.outerHTML;
+
+    if (sliceParentChildIndex === undefined && root.children.length === 1) {
+      return rebuilt.outerHTML;
+    }
+    const children = Array.from(root.children);
+    const before = children.slice(0, targetIdx).map((el) => el.outerHTML).join("\n");
+    const after = children.slice(targetIdx + 1).map((el) => el.outerHTML).join("\n");
+    return [before, rebuilt.outerHTML, after].filter(Boolean).join("\n");
   }
 
   const children = Array.from(root.children);
@@ -735,7 +801,13 @@ export function A4Preview({
           if (settings.columns === 1) {
             return measurer.scrollHeight > measurer.clientHeight + 3;
           }
-          return measurer.scrollWidth > measurer.clientWidth + 3;
+          // Em multi-coluna, um estouro real cria uma coluna inteira extra (~35%+ da largura de 1 coluna).
+          // Usar limiar de coluna evita falsos positivos quando uma tabela ou URL ultrapassa poucos pixels na Coluna 1.
+          const colThreshold = Math.max(
+            40,
+            Math.floor((measurer.clientWidth / settings.columns) * 0.35)
+          );
+          return measurer.scrollWidth > measurer.clientWidth + colThreshold;
         };
 
         const isShortHeadingBlock = (b: DiagramadorBlock): boolean => {
@@ -896,11 +968,19 @@ export function A4Preview({
 
                     const part1Html = buildTableSlice(0, fitRows);
                     const part2Html = buildTableSlice(fitRows, bodyRows.length);
+                    const parentPrefix =
+                      item.sliceParentChildIndex !== undefined
+                        ? `c${item.sliceParentChildIndex}-`
+                        : "";
 
                     currentPage.push({
                       block,
-                      sliceKey: `${block.id}-t${baseOffset}-${baseOffset + fitRows}`,
+                      sliceKey: `${block.id}-${parentPrefix}t${baseOffset}-${baseOffset + fitRows}`,
                       sliceHtml: part1Html,
+                      sliceKind: "table",
+                      sliceStart: baseOffset,
+                      sliceEnd: baseOffset + fitRows,
+                      sliceParentChildIndex: item.sliceParentChildIndex,
                     });
                     pages.push(currentPage);
                     currentPage = [];
@@ -908,8 +988,12 @@ export function A4Preview({
 
                     queue.unshift({
                       block,
-                      sliceKey: `${block.id}-t${baseOffset + fitRows}-${baseOffset + bodyRows.length}`,
+                      sliceKey: `${block.id}-${parentPrefix}t${baseOffset + fitRows}-${baseOffset + bodyRows.length}`,
                       sliceHtml: part2Html,
+                      sliceKind: "table",
+                      sliceStart: baseOffset + fitRows,
+                      sliceEnd: baseOffset + bodyRows.length,
+                      sliceParentChildIndex: item.sliceParentChildIndex,
                     });
                     continue;
                   }
@@ -975,14 +1059,20 @@ export function A4Preview({
 
                     const part1Html = buildListSlice(0, fitCount);
                     const part2Html = buildListSlice(fitCount, listItems.length);
+                    const parentPrefix =
+                      item.sliceParentChildIndex !== undefined
+                        ? `c${item.sliceParentChildIndex}-`
+                        : "";
 
                     currentPage.push({
                       block,
-                      sliceKey: `${block.id}-l${baseOffset}-${baseOffset + fitCount}`,
+                      sliceKey: `${block.id}-${parentPrefix}l${baseOffset}-${baseOffset + fitCount}`,
                       sliceHtml: part1Html,
+                      sliceKind: "list",
                       sliceStart: baseOffset,
                       sliceEnd: baseOffset + fitCount,
                       sliceListTag: listTag,
+                      sliceParentChildIndex: item.sliceParentChildIndex,
                     });
                     pages.push(currentPage);
                     currentPage = [];
@@ -990,11 +1080,13 @@ export function A4Preview({
 
                     queue.unshift({
                       block,
-                      sliceKey: `${block.id}-l${baseOffset + fitCount}-${baseOffset + listItems.length}`,
+                      sliceKey: `${block.id}-${parentPrefix}l${baseOffset + fitCount}-${baseOffset + listItems.length}`,
                       sliceHtml: part2Html,
+                      sliceKind: "list",
                       sliceStart: baseOffset + fitCount,
                       sliceEnd: baseOffset + listItems.length,
                       sliceListTag: listTag,
+                      sliceParentChildIndex: item.sliceParentChildIndex,
                     });
                     continue;
                   }
@@ -1023,6 +1115,63 @@ export function A4Preview({
                   measurer.removeChild(probeWrapper);
                 }
 
+                // Se o elemento que causou overflow é uma tabela ou lista, NÃO fecha a página deixando branco!
+                // Mantém o que já coube na página atual e desenrola essa tabela/lista para fatiar linha a linha / item a item.
+                const overflowEl = childEls[fitCount];
+                const isOverflowSliceable =
+                  overflowEl &&
+                  ((overflowEl.tagName === "TABLE" &&
+                    !overflowEl.classList.contains("gazette-header-box")) ||
+                    overflowEl.tagName === "OL" ||
+                    overflowEl.tagName === "UL");
+
+                if (isOverflowSliceable) {
+                  if (fitCount > 0) {
+                    const part1Html = childEls
+                      .slice(0, fitCount)
+                      .map((el) => el.outerHTML)
+                      .join("\n");
+                    currentPage.push({
+                      block,
+                      sliceKey: `${block.id}-s${baseOffset}-${baseOffset + fitCount}`,
+                      sliceHtml: part1Html,
+                      sliceKind: "children",
+                      sliceStart: baseOffset,
+                      sliceEnd: baseOffset + fitCount,
+                    });
+                    measurer.appendChild(createMeasurementNodeForBlock(block, part1Html));
+                  }
+
+                  const toUnshift: PaginatedItem[] = [
+                    {
+                      block,
+                      sliceKey: `${block.id}-u${baseOffset + fitCount}`,
+                      sliceHtml: overflowEl.outerHTML,
+                      sliceKind: "children",
+                      sliceStart: 0,
+                      sliceParentChildIndex: baseOffset + fitCount,
+                    },
+                  ];
+
+                  if (fitCount + 1 < childEls.length) {
+                    const restHtml = childEls
+                      .slice(fitCount + 1)
+                      .map((el) => el.outerHTML)
+                      .join("\n");
+                    toUnshift.push({
+                      block,
+                      sliceKey: `${block.id}-s${baseOffset + fitCount + 1}-${baseOffset + childEls.length}`,
+                      sliceHtml: restHtml,
+                      sliceKind: "children",
+                      sliceStart: baseOffset + fitCount + 1,
+                      sliceEnd: baseOffset + childEls.length,
+                    });
+                  }
+
+                  queue.unshift(...toUnshift);
+                  continue;
+                }
+
                 // Se coube ao menos 1 elemento, preenche esta página e continua o restante na próxima
                 if (fitCount === 0 && currentPage.length === 0) {
                   fitCount = 1;
@@ -1042,6 +1191,7 @@ export function A4Preview({
                     block,
                     sliceKey: `${block.id}-s${baseOffset}-${baseOffset + fitCount}`,
                     sliceHtml: part1Html,
+                    sliceKind: "children",
                     sliceStart: baseOffset,
                     sliceEnd: baseOffset + fitCount,
                   });
@@ -1053,6 +1203,7 @@ export function A4Preview({
                     block,
                     sliceKey: `${block.id}-s${baseOffset + fitCount}-${baseOffset + childEls.length}`,
                     sliceHtml: part2Html,
+                    sliceKind: "children",
                     sliceStart: baseOffset + fitCount,
                     sliceEnd: baseOffset + childEls.length,
                   });
@@ -1642,7 +1793,19 @@ export function A4Preview({
                         item.sliceStart,
                         item.sliceEnd,
                         nextHtml,
-                        item.sliceListTag
+                        item.sliceListTag,
+                        item.sliceKind,
+                        item.sliceParentChildIndex
+                      );
+                      onUpdateBlock(block.id, { html: mergedHtml });
+                    } else if (item.sliceParentChildIndex !== undefined) {
+                      const mergedHtml = spliceBlockHtmlSlice(
+                        block.html,
+                        item.sliceParentChildIndex,
+                        item.sliceParentChildIndex + 1,
+                        nextHtml,
+                        undefined,
+                        "children"
                       );
                       onUpdateBlock(block.id, { html: mergedHtml });
                     } else {

@@ -103,6 +103,11 @@
 }
 
 /* Estilos do Diagramador de Edição (A4 & Impressão/PDF) */
+.gazette-content {
+  overflow-wrap: break-word;
+  word-wrap: break-word;
+}
+
 .gazette-content,
 .gazette-content p,
 .gazette-content li,
@@ -192,6 +197,8 @@
 
 .gazette-content table {
   width: 100%;
+  max-width: 100%;
+  table-layout: fixed;
   border-collapse: collapse;
   margin: 4px 0 6px;
   font-size: var(--gazette-tbl-font, 8pt);
@@ -214,6 +221,8 @@
   height: var(--gazette-tbl-row-h, 18px);
   text-align: var(--gazette-tbl-align, left);
   vertical-align: middle;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .gazette-content table,
