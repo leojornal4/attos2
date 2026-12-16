@@ -468,28 +468,85 @@ export function EditionLayoutEditor() {
   const lastLiveA4RangeRef = useRef<Range | null>(null);
   const lastLiveA4ContainerRef = useRef<HTMLElement | null>(null);
   const embedAsNewBlockRef = useRef<boolean>(false);
+  const [selectionMetrics, setSelectionMetrics] = useState<{
+    fontPt: number;
+    leadingPt: number;
+    paraGapPx: number;
+  }>({
+    fontPt: 9.5,
+    leadingPt: 11.9,
+    paraGapPx: 6,
+  });
 
-  // Memoriza a última seleção ativa dentro da folha A4 para que selects (ex.: Fonte) nunca percam a seleção ao abrir
+  function readElementMetrics(el: HTMLElement | null) {
+    if (!el) return;
+    const cs = window.getComputedStyle(el);
+    const fontPx = parseFloat(cs.fontSize);
+    const lhPx = parseFloat(cs.lineHeight);
+    const mbPx = parseFloat(cs.marginBottom);
+    const fontPt = Number.isFinite(fontPx)
+      ? Math.round(fontPx * 0.75 * 10) / 10
+      : doc.settings.fontSizePt;
+    const leadingPt = Number.isFinite(lhPx)
+      ? Math.round(lhPx * 0.75 * 10) / 10
+      : Math.round(fontPt * doc.settings.lineHeight * 10) / 10;
+    const paraGapPx = Number.isFinite(mbPx)
+      ? Math.round(mbPx)
+      : doc.settings.paragraphSpacingPx;
+    setSelectionMetrics({ fontPt, leadingPt, paraGapPx });
+  }
+
+  // Mantém os indicadores sincronizados quando os sliders globais mudam
+  useEffect(() => {
+    setSelectionMetrics({
+      fontPt: Number(doc.settings.fontSizePt.toFixed(1)),
+      leadingPt: Math.round(doc.settings.fontSizePt * doc.settings.lineHeight * 10) / 10,
+      paraGapPx: doc.settings.paragraphSpacingPx,
+    });
+  }, [doc.settings.fontSizePt, doc.settings.lineHeight, doc.settings.paragraphSpacingPx]);
+
+  // Memoriza a última seleção ativa dentro da folha A4 e lê o tamanho exato em pt (como no InDesign!)
   useEffect(() => {
     const onSelectionChange = () => {
       const sel = window.getSelection();
       if (!sel || sel.rangeCount === 0) return;
-      let node: Node | null = sel.anchorNode;
+      const anchor = sel.anchorNode;
+      let node: Node | null = anchor;
+      let blockContainer: HTMLElement | null = null;
+      let targetEl: HTMLElement | null =
+        anchor instanceof HTMLElement ? anchor : anchor?.parentElement ?? null;
+
       while (node) {
         if (
           node instanceof HTMLElement &&
           node.hasAttribute("data-diagramador-block-id")
         ) {
-          lastLiveA4ContainerRef.current = node;
-          lastLiveA4RangeRef.current = sel.getRangeAt(0).cloneRange();
-          return;
+          blockContainer = node;
+          break;
         }
         node = node.parentNode;
+      }
+
+      if (blockContainer) {
+        lastLiveA4ContainerRef.current = blockContainer;
+        lastLiveA4RangeRef.current = sel.getRangeAt(0).cloneRange();
+        // Procura o parágrafo ou célula mais próximo para leitura precisa de pt / entrelinha / margem
+        let probe: HTMLElement | null = targetEl;
+        while (probe && probe !== blockContainer) {
+          const tag = probe.tagName;
+          if (tag === "P" || tag === "LI" || tag === "TD" || tag === "TH") {
+            targetEl = probe;
+            break;
+          }
+          probe = probe.parentElement;
+        }
+        readElementMetrics(targetEl ?? blockContainer);
       }
     };
     document.addEventListener("selectionchange", onSelectionChange);
     return () => document.removeEventListener("selectionchange", onSelectionChange);
-  }, []);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [doc.settings.fontSizePt, doc.settings.lineHeight, doc.settings.paragraphSpacingPx]);
 
   function formatTimeHHMM(iso = new Date().toISOString()): string {
     return new Intl.DateTimeFormat("pt-BR", {
@@ -1530,64 +1587,74 @@ export function EditionLayoutEditor() {
     if (container) {
       const cells = getA4SelectedTableCells(container);
       if (cells.length > 0) {
+        let lastNext = selectionMetrics.fontPt;
         for (const cell of cells) {
-          const current = parseFloat(cell.style.fontSize);
-          const base = Number.isFinite(current)
-            ? current
+          const computedPt = Math.round(parseFloat(window.getComputedStyle(cell).fontSize) * 0.75 * 10) / 10;
+          const base = Number.isFinite(computedPt)
+            ? computedPt
             : doc.settings.boxFontSizePt ?? doc.settings.tableFontSizePt ?? 9;
           const next = Math.max(5.5, Math.min(20, Number((base + deltaPt).toFixed(1))));
+          lastNext = next;
           cell.style.setProperty("font-size", `${next}pt`, "important");
           cell.querySelectorAll<HTMLElement>("p, span, strong, b").forEach((el) => {
             el.style.setProperty("font-size", `${next}pt`, "important");
           });
         }
+        setSelectionMetrics((m) => ({ ...m, fontPt: lastNext }));
         syncActiveA4Container(container);
         return;
       }
 
       const paragraphs = getA4SelectedParagraphs(container);
       if (paragraphs.length > 0) {
+        let lastNext = selectionMetrics.fontPt;
         for (const p of paragraphs) {
-          const current = parseFloat(p.style.fontSize);
-          const base = Number.isFinite(current) ? current : doc.settings.fontSizePt;
+          const computedPt = Math.round(parseFloat(window.getComputedStyle(p).fontSize) * 0.75 * 10) / 10;
+          const base = Number.isFinite(computedPt) ? computedPt : doc.settings.fontSizePt;
           const next = Math.max(6, Math.min(22, Number((base + deltaPt).toFixed(1))));
+          lastNext = next;
           p.style.setProperty("font-size", `${next}pt`, "important");
         }
+        setSelectionMetrics((m) => ({ ...m, fontPt: lastNext }));
         syncActiveA4Container(container);
       }
     }
   }
 
-  function adjustSelectionLineHeight(delta: number) {
+  function adjustSelectionLeadingPt(deltaPt: number) {
     const container = getActiveA4EditableContainer();
     if (!container) return;
 
     const cells = getA4SelectedTableCells(container);
     if (cells.length > 0) {
+      let lastNext = selectionMetrics.leadingPt;
       for (const cell of cells) {
-        const current = parseFloat(
-          cell.style.getPropertyValue("--gazette-tbl-lh") || cell.style.lineHeight
-        );
-        const base = Number.isFinite(current) ? current : doc.settings.tableLineHeight ?? 1.15;
-        const next = Math.max(0.95, Math.min(2.0, Number((base + delta).toFixed(2))));
-        cell.style.setProperty("--gazette-tbl-lh", String(next));
-        cell.style.setProperty("line-height", String(next), "important");
+        const computedLhPt =
+          Math.round(parseFloat(window.getComputedStyle(cell).lineHeight) * 0.75 * 10) / 10;
+        const base = Number.isFinite(computedLhPt) ? computedLhPt : selectionMetrics.leadingPt;
+        const next = Math.max(6, Math.min(28, Number((base + deltaPt).toFixed(1))));
+        lastNext = next;
+        cell.style.setProperty("--gazette-tbl-lh", `${next}pt`);
+        cell.style.setProperty("line-height", `${next}pt`, "important");
       }
+      setSelectionMetrics((m) => ({ ...m, leadingPt: lastNext }));
       syncActiveA4Container(container);
       return;
     }
 
     const paragraphs = getA4SelectedParagraphs(container);
     if (paragraphs.length > 0) {
+      let lastNext = selectionMetrics.leadingPt;
       for (const p of paragraphs) {
-        const current = parseFloat(
-          p.style.getPropertyValue("--gazette-line-height") || p.style.lineHeight
-        );
-        const base = Number.isFinite(current) ? current : doc.settings.lineHeight;
-        const next = Math.max(0.95, Math.min(2.0, Number((base + delta).toFixed(2))));
-        p.style.setProperty("--gazette-line-height", String(next));
-        p.style.setProperty("line-height", String(next), "important");
+        const computedLhPt =
+          Math.round(parseFloat(window.getComputedStyle(p).lineHeight) * 0.75 * 10) / 10;
+        const base = Number.isFinite(computedLhPt) ? computedLhPt : selectionMetrics.leadingPt;
+        const next = Math.max(6, Math.min(28, Number((base + deltaPt).toFixed(1))));
+        lastNext = next;
+        p.style.setProperty("--gazette-line-height", `${next}pt`);
+        p.style.setProperty("line-height", `${next}pt`, "important");
       }
+      setSelectionMetrics((m) => ({ ...m, leadingPt: lastNext }));
       syncActiveA4Container(container);
     }
   }
@@ -1598,15 +1665,16 @@ export function EditionLayoutEditor() {
     const paragraphs = getA4SelectedParagraphs(container);
     if (paragraphs.length === 0) return;
 
+    let lastNext = selectionMetrics.paraGapPx;
     for (const p of paragraphs) {
-      const current = parseFloat(
-        p.style.getPropertyValue("--gazette-para-gap") || p.style.marginBottom
-      );
+      const current = parseFloat(window.getComputedStyle(p).marginBottom);
       const base = Number.isFinite(current) ? current : doc.settings.paragraphSpacingPx;
-      const next = Math.max(0, Math.min(20, Math.round(base + deltaPx)));
+      const next = Math.max(0, Math.min(24, Math.round(base + deltaPx)));
+      lastNext = next;
       p.style.setProperty("--gazette-para-gap", `${next}px`);
       p.style.setProperty("margin-bottom", `${next}px`, "important");
     }
+    setSelectionMetrics((m) => ({ ...m, paraGapPx: lastNext }));
     syncActiveA4Container(container);
   }
 
@@ -3983,24 +4051,32 @@ export function EditionLayoutEditor() {
                       <option value="Arial">Arial</option>
                       <option value="Times New Roman">Times</option>
                     </select>
-                    <button
-                      type="button"
-                      onMouseDown={(e) => e.preventDefault()}
-                      onClick={() => adjustSelectionFontSize(-0.5)}
-                      className="rounded-lg border border-zinc-200 bg-zinc-50 px-1.5 py-1 text-[10.5px] font-bold text-zinc-700 hover:bg-white"
-                      title="Diminuir fonte da seleção (-0.5pt · Ctrl+Shift+<)"
+                    <div
+                      className="inline-flex items-center rounded-lg border border-zinc-200 bg-zinc-50 p-0.5 text-[10.5px] font-bold text-zinc-700"
+                      title="Tamanho da fonte da seleção em pontos (como no InDesign)"
                     >
-                      A-
-                    </button>
-                    <button
-                      type="button"
-                      onMouseDown={(e) => e.preventDefault()}
-                      onClick={() => adjustSelectionFontSize(0.5)}
-                      className="rounded-lg border border-zinc-200 bg-zinc-50 px-1.5 py-1 text-[10.5px] font-bold text-zinc-700 hover:bg-white"
-                      title="Aumentar fonte da seleção (+0.5pt · Ctrl+Shift+>)"
-                    >
-                      A+
-                    </button>
+                      <button
+                        type="button"
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={() => adjustSelectionFontSize(-0.5)}
+                        className="rounded px-1.5 py-0.5 hover:bg-white"
+                        title="Diminuir fonte (-0.5pt · Ctrl+Shift+<)"
+                      >
+                        A-
+                      </button>
+                      <span className="min-w-[38px] text-center font-mono text-[10.5px] font-semibold text-zinc-800">
+                        {selectionMetrics.fontPt.toFixed(1)} pt
+                      </span>
+                      <button
+                        type="button"
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={() => adjustSelectionFontSize(0.5)}
+                        className="rounded px-1.5 py-0.5 hover:bg-white"
+                        title="Aumentar fonte (+0.5pt · Ctrl+Shift+>)"
+                      >
+                        A+
+                      </button>
+                    </div>
                     <button
                       type="button"
                       onMouseDown={(e) => e.preventDefault()}
@@ -4152,30 +4228,33 @@ export function EditionLayoutEditor() {
                     </select>
                     <div
                       className="inline-flex items-center rounded-lg border border-zinc-200 bg-zinc-50 p-0.5 text-[10.5px] font-semibold text-zinc-700"
-                      title="Entrelinha da seleção"
+                      title="Entrelinha (Leading) da seleção em pontos (como no InDesign)"
                     >
                       <button
                         type="button"
                         onMouseDown={(e) => e.preventDefault()}
-                        onClick={() => adjustSelectionLineHeight(-0.05)}
+                        onClick={() => adjustSelectionLeadingPt(-0.5)}
                         className="rounded px-1 py-0.5 hover:bg-white"
-                        title="Diminuir entrelinha (-0.05×)"
+                        title="Diminuir entrelinha (-0.5 pt)"
                       >
                         ↕-
                       </button>
+                      <span className="min-w-[40px] text-center font-mono text-[10.5px] font-semibold text-zinc-800">
+                        {selectionMetrics.leadingPt.toFixed(1)} pt
+                      </span>
                       <button
                         type="button"
                         onMouseDown={(e) => e.preventDefault()}
-                        onClick={() => adjustSelectionLineHeight(0.05)}
+                        onClick={() => adjustSelectionLeadingPt(0.5)}
                         className="rounded px-1 py-0.5 hover:bg-white"
-                        title="Aumentar entrelinha (+0.05×)"
+                        title="Aumentar entrelinha (+0.5 pt)"
                       >
                         ↕+
                       </button>
                     </div>
                     <div
                       className="inline-flex items-center rounded-lg border border-zinc-200 bg-zinc-50 p-0.5 text-[10.5px] font-semibold text-zinc-700"
-                      title="Espaço entre parágrafos da seleção"
+                      title="Espaço após parágrafo da seleção em px"
                     >
                       <button
                         type="button"
@@ -4186,6 +4265,9 @@ export function EditionLayoutEditor() {
                       >
                         ¶-
                       </button>
+                      <span className="min-w-[28px] text-center font-mono text-[10.5px] font-semibold text-zinc-800">
+                        {selectionMetrics.paraGapPx}px
+                      </span>
                       <button
                         type="button"
                         onMouseDown={(e) => e.preventDefault()}
