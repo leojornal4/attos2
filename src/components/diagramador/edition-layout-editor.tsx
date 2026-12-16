@@ -370,11 +370,12 @@ export function EditionLayoutEditor() {
   const [zoom, setZoom] = useState<number>(0.72);
   const [importing, setImporting] = useState<"word" | "pdf" | "embed-pdf" | null>(null);
   const [importProgress, setImportProgress] = useState<ImportProgressState | null>(null);
-  const [importMode, setImportMode] = useState<"replace" | "append">("replace");
+  const [importMode, setImportMode] = useState<"replace" | "cursor" | "append">("replace");
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [showExpedienteFields, setShowExpedienteFields] = useState(false);
 
   const wordInputRef = useRef<HTMLInputElement | null>(null);
+  const insertWordAtCursorRef = useRef<boolean>(false);
   const pdfInputRef = useRef<HTMLInputElement | null>(null);
   const embedPdfInputRef = useRef<HTMLInputElement | null>(null);
   const calhauInputRef = useRef<HTMLInputElement | null>(null);
@@ -739,10 +740,30 @@ export function EditionLayoutEditor() {
     }));
   }
 
+  function triggerInsertWordAtCursor() {
+    insertWordAtCursorRef.current = true;
+    const container = getActiveA4EditableContainer();
+    const sel = window.getSelection();
+    if (container && sel && sel.rangeCount > 0) {
+      savedA4ContainerRef.current = container;
+      savedA4RangeRef.current = sel.getRangeAt(0).cloneRange();
+    } else if (lastLiveA4ContainerRef.current && lastLiveA4RangeRef.current) {
+      savedA4ContainerRef.current = lastLiveA4ContainerRef.current;
+      savedA4RangeRef.current = lastLiveA4RangeRef.current.cloneRange();
+    } else {
+      savedA4ContainerRef.current = null;
+      savedA4RangeRef.current = null;
+    }
+    wordInputRef.current?.click();
+  }
+
   async function handleImportWord(files: FileList | null) {
     if (!files || files.length === 0) return;
     const fileList = Array.from(files);
     const startedAt = Date.now();
+    const shouldInsertAtCursor = insertWordAtCursorRef.current || importMode === "cursor";
+    insertWordAtCursorRef.current = false;
+
     setImporting("word");
     setImportProgress({
       title: `Importando ${fileList.length === 1 ? "documento Word" : `${fileList.length} documentos Word`}`,
@@ -767,6 +788,88 @@ export function EditionLayoutEditor() {
               : formatEtaRemaining(Date.now() - startedAt, fraction),
         });
       }
+
+      const fileSummary =
+        fileList.length === 1 ? fileList[0].name : `${fileList.length} arquivos Word`;
+
+      if (shouldInsertAtCursor) {
+        const container = savedA4ContainerRef.current;
+        const range = savedA4RangeRef.current;
+
+        // Se clicou no meio de um bloco de texto, divide no parágrafo clicado e insere as novas matérias ali
+        if (container && range && document.body.contains(container)) {
+          const blockId = container.getAttribute("data-diagramador-block-id");
+          if (blockId) {
+            let anchorNode: Node | null = range.endContainer;
+            while (anchorNode && anchorNode.parentNode !== container) {
+              anchorNode = anchorNode.parentNode;
+            }
+            const childNodes = Array.from(container.childNodes);
+            const splitIndex = anchorNode ? childNodes.indexOf(anchorNode as ChildNode) : -1;
+
+            const serializeNodes = (nodes: ChildNode[]): string => {
+              const tmp = document.createElement("div");
+              nodes.forEach((n) => tmp.appendChild(n.cloneNode(true)));
+              return tmp.innerHTML.trim();
+            };
+
+            const beforeHtml =
+              splitIndex >= 0
+                ? serializeNodes(childNodes.slice(0, splitIndex + 1))
+                : container.innerHTML.trim();
+            const afterHtml =
+              splitIndex >= 0 ? serializeNodes(childNodes.slice(splitIndex + 1)) : "";
+
+            setDoc((prev) => {
+              const idx = prev.blocks.findIndex((b) => b.id === blockId);
+              if (idx < 0) return { ...prev, blocks: [...prev.blocks, ...allBlocks] };
+              const current = prev.blocks[idx];
+              const replacement: DiagramadorBlock[] = [];
+              if (beforeHtml) replacement.push({ ...current, html: beforeHtml });
+              replacement.push(...allBlocks);
+              if (afterHtml) {
+                replacement.push(
+                  ...splitLongActBlocks([
+                    {
+                      id: `blk-after-word-${Date.now()}`,
+                      type: "act-content",
+                      html: afterHtml,
+                    },
+                  ])
+                );
+              }
+              const next = [...prev.blocks];
+              next.splice(idx, 1, ...replacement);
+              return { ...prev, blocks: next };
+            });
+
+            setSelectedBlockId(allBlocks[0]?.id ?? null);
+            flashStatus(
+              `${fileSummary} inserido no ponto clicado (${allBlocks.length} bloco(s)).`
+            );
+            return;
+          }
+        }
+
+        // Caso tenha selecionado uma caixa (Secretaria / Decreto) ou outro bloco, insere logo abaixo dele
+        setDoc((prev) => {
+          const idx = selectedBlockId
+            ? prev.blocks.findIndex((b) => b.id === selectedBlockId)
+            : -1;
+          if (idx >= 0) {
+            const next = [...prev.blocks];
+            next.splice(idx + 1, 0, ...allBlocks);
+            return { ...prev, blocks: next };
+          }
+          return { ...prev, blocks: [...prev.blocks, ...allBlocks] };
+        });
+        setSelectedBlockId(allBlocks[0]?.id ?? null);
+        flashStatus(
+          `${fileSummary} inserido logo abaixo do bloco selecionado (${allBlocks.length} bloco(s)).`
+        );
+        return;
+      }
+
       setDoc((prev) => ({
         ...prev,
         blocks: importMode === "append" ? [...prev.blocks, ...allBlocks] : allBlocks,
@@ -774,7 +877,7 @@ export function EditionLayoutEditor() {
       setSelectedBlockId(allBlocks[0]?.id ?? null);
       setActiveTab("estilo");
       flashStatus(
-        `${fileList.length === 1 ? fileList[0].name : `${fileList.length} arquivos Word`} importado(s) com ${allBlocks.length} bloco(s) formatados.`
+        `${fileSummary} importado(s) com ${allBlocks.length} bloco(s) formatados.`
       );
     } catch (err) {
       flashStatus(
@@ -785,6 +888,8 @@ export function EditionLayoutEditor() {
     } finally {
       setImporting(null);
       setImportProgress(null);
+      savedA4RangeRef.current = null;
+      savedA4ContainerRef.current = null;
       if (wordInputRef.current) wordInputRef.current.value = "";
     }
   }
@@ -1871,6 +1976,18 @@ export function EditionLayoutEditor() {
             </button>
             <button
               type="button"
+              onClick={() => setImportMode("cursor")}
+              className={cn(
+                "rounded-lg px-2.5 py-1 font-medium transition",
+                importMode === "cursor"
+                  ? "bg-white text-zinc-900 shadow-sm"
+                  : "text-zinc-500 hover:text-zinc-800"
+              )}
+            >
+              No ponto clicado
+            </button>
+            <button
+              type="button"
               onClick={() => setImportMode("append")}
               className={cn(
                 "rounded-lg px-2.5 py-1 font-medium transition",
@@ -1879,7 +1996,7 @@ export function EditionLayoutEditor() {
                   : "text-zinc-500 hover:text-zinc-800"
               )}
             >
-              Adicionar ao final
+              No final
             </button>
           </div>
 
@@ -3867,6 +3984,21 @@ export function EditionLayoutEditor() {
                   Unir
                 </button>
               )}
+              <button
+                type="button"
+                disabled={importing !== null}
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={triggerInsertWordAtCursor}
+                className="inline-flex items-center gap-1 rounded-lg border border-blue-200 bg-blue-50/90 px-2 py-1 text-[11px] font-semibold text-blue-700 transition hover:bg-blue-100 disabled:opacity-50"
+                title="Inserir um ou vários documentos Word (.docx) exatamente no ponto clicado"
+              >
+                {importing === "word" ? (
+                  <Loader2 className="h-3 w-3 animate-spin" />
+                ) : (
+                  <FileText className="h-3 w-3" />
+                )}
+                Inserir Word
+              </button>
               <button
                 type="button"
                 disabled={importing !== null}
