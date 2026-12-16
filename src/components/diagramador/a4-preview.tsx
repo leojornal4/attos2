@@ -274,19 +274,39 @@ interface PaginatedItem {
   sliceHtml?: string;
   sliceStart?: number;
   sliceEnd?: number;
+  sliceListTag?: "ol" | "ul";
 }
 
 function spliceBlockHtmlSlice(
   fullHtml: string,
   sliceStart: number,
   sliceEnd: number,
-  nextSliceHtml: string
+  nextSliceHtml: string,
+  sliceListTag?: "ol" | "ul"
 ): string {
   if (typeof window === "undefined") return fullHtml;
   const parser = new DOMParser();
   const parsed = parser.parseFromString(`<div>${fullHtml}</div>`, "text/html");
   const root = parsed.body.firstElementChild;
   if (!root) return nextSliceHtml;
+
+  if (sliceListTag && root.children.length === 1 && root.children[0].tagName.toLowerCase() === sliceListTag) {
+    const listEl = root.children[0];
+    const origItems = Array.from(listEl.children);
+    const editedDoc = parser.parseFromString(`<div>${nextSliceHtml}</div>`, "text/html");
+    const editedList = editedDoc.body.firstElementChild?.querySelector(sliceListTag);
+    const editedItems = editedList ? Array.from(editedList.children) : [];
+
+    const rebuilt = parsed.createElement(sliceListTag);
+    Array.from(listEl.attributes).forEach((attr) =>
+      rebuilt.setAttribute(attr.name, attr.value)
+    );
+    origItems.slice(0, sliceStart).forEach((li) => rebuilt.appendChild(li.cloneNode(true)));
+    editedItems.forEach((li) => rebuilt.appendChild(li.cloneNode(true)));
+    origItems.slice(sliceEnd).forEach((li) => rebuilt.appendChild(li.cloneNode(true)));
+    return rebuilt.outerHTML;
+  }
+
   const children = Array.from(root.children);
   const before = children
     .slice(0, sliceStart)
@@ -743,6 +763,88 @@ export function A4Preview({
               const root = parsed.body.firstElementChild;
               const childEls = root ? Array.from(root.children) : [];
 
+              // Caso A: bloco é uma lista longa (<ol> ou <ul>) -> flui item por item (<li>) mantendo numeração!
+              if (
+                childEls.length === 1 &&
+                (childEls[0].tagName === "OL" || childEls[0].tagName === "UL")
+              ) {
+                const listEl = childEls[0];
+                const listTag = listEl.tagName.toLowerCase() as "ol" | "ul";
+                const listItems = Array.from(listEl.children);
+                const initialStart =
+                  listTag === "ol"
+                    ? Math.max(1, parseInt(listEl.getAttribute("start") || "1", 10) || 1)
+                    : 1;
+
+                if (listItems.length >= 2) {
+                  const probeList = document.createElement(listTag);
+                  Array.from(listEl.attributes).forEach((attr) =>
+                    probeList.setAttribute(attr.name, attr.value)
+                  );
+                  measurer.appendChild(probeList);
+
+                  let fitCount = 0;
+                  for (let c = 0; c < listItems.length; c++) {
+                    const clone = listItems[c].cloneNode(true) as HTMLElement;
+                    probeList.appendChild(clone);
+                    if (hasOverflow()) {
+                      if (clone.parentNode === probeList) {
+                        probeList.removeChild(clone);
+                      }
+                      break;
+                    }
+                    fitCount++;
+                  }
+
+                  if (probeList.parentNode === measurer) {
+                    measurer.removeChild(probeList);
+                  }
+
+                  if (fitCount >= 1 && fitCount < listItems.length) {
+                    const buildListSlice = (from: number, to: number): string => {
+                      const l = document.createElement(listTag);
+                      Array.from(listEl.attributes).forEach((attr) =>
+                        l.setAttribute(attr.name, attr.value)
+                      );
+                      if (listTag === "ol" && initialStart + from > 1) {
+                        l.setAttribute("start", String(initialStart + from));
+                      }
+                      listItems
+                        .slice(from, to)
+                        .forEach((li) => l.appendChild(li.cloneNode(true)));
+                      return l.outerHTML;
+                    };
+
+                    const part1Html = buildListSlice(0, fitCount);
+                    const part2Html = buildListSlice(fitCount, listItems.length);
+
+                    currentPage.push({
+                      block,
+                      sliceKey: `${block.id}-l0-${fitCount}`,
+                      sliceHtml: part1Html,
+                      sliceStart: 0,
+                      sliceEnd: fitCount,
+                      sliceListTag: listTag,
+                    });
+                    pages.push(currentPage);
+
+                    const remainderItem: PaginatedItem = {
+                      block,
+                      sliceKey: `${block.id}-l${fitCount}-${listItems.length}`,
+                      sliceHtml: part2Html,
+                      sliceStart: fitCount,
+                      sliceEnd: listItems.length,
+                      sliceListTag: listTag,
+                    };
+                    currentPage = [remainderItem];
+                    measurer.textContent = "";
+                    measurer.appendChild(createMeasurementNodeForBlock(block, part2Html));
+                    continue;
+                  }
+                }
+              }
+
+              // Caso B: bloco com múltiplos parágrafos -> flui parágrafo por parágrafo
               if (childEls.length >= 3) {
                 const probeWrapper = document.createElement("div");
                 measurer.appendChild(probeWrapper);
@@ -1364,7 +1466,8 @@ export function A4Preview({
                         block.html,
                         item.sliceStart,
                         item.sliceEnd,
-                        nextHtml
+                        nextHtml,
+                        item.sliceListTag
                       );
                       onUpdateBlock(block.id, { html: mergedHtml });
                     } else {
