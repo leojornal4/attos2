@@ -26,6 +26,9 @@ yarn-error.log*
 # Vercel
 .vercel
 
+# Local dev diagramador mirror
+/.attos-data/
+
 # TypeScript
 *.tsbuildinfo
 next-env.d.ts

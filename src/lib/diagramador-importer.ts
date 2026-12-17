@@ -2,6 +2,7 @@
 
 import type { DiagramadorBlock, DiagramadorMetadata } from "@/types/diagramador";
 import { processPdfFile } from "@/lib/pdf-processor";
+import { bakeDocxMultilevelNumbering } from "@/lib/docx-numbering-baker";
 
 export interface ImportResult {
   blocks: DiagramadorBlock[];
@@ -46,7 +47,14 @@ const ACT_CATEGORY_REGEX =
   /^(DECRETOS?|PORTARIAS?|LEIS?(?:\s+COMPLEMENTAR(?:ES)?)?|EDITA(?:L|IS)|LICITA[ÇC][ÕO]ES?|EXTRATOS?(?:\s+DE\s+CONTRATO|S?\s+DE\s+TERMO)?|AVISOS?(?:\s+DE\s+LICITA[ÇC][ÃA]O)?|RESOLU[ÇC][ÕO]ES?|ERRATAS?|CHAMAMENTO\s+P[ÚU]BLICO|TERMO\s+DE\s+RATIFICA[ÇC][ÃA]O|HOMOLOGA[ÇC][ÃA]O|ADJUDICA[ÇC][ÃA]O)$/i;
 
 const ACT_TITLE_LINE_REGEX =
-  /^((?:DECRETO|PORTARIA|LEI(?:\s+COMPLEMENTAR)?|EDITAL|PREG[ÃA]O(?:\s+ELETR[ÔO]NICO|\s+PRESENCIAL)?|CONCORR[ÊE]NCIA|DISPENSA|INEXIGIBILIDADE|RESOLU[ÇC][ÃA]O|INSTRU[ÇC][ÃA]O\s+NORMATIVA|EXTRATO\s+DE|AVISO\s+DE|TERMO\s+DE|ERRATA|CHAMAMENTO\s+P[ÚU]BLICO)\s+(?:N[º°o\.]?\s*)?[\d\.\-\/]*.*)/i;
+  /^((?:DECRETO|PORTARIA|LEI(?:\s+COMPLEMENTAR)?|EDITAL|PREG[ÃA]O(?:\s+ELETR[ÔO]NICO|\s+PRESENCIAL)?|CONCORR[ÊE]NCIA|DISPENSA|INEXIGIBILIDADE|RESOLU[ÇC][ÃA]O|INSTRU[ÇC][ÃA]O\s+NORMATIVA|EXTRATO\s+DE|AVISO\s+DE|TERMO\s+DE|ERRATA|CHAMAMENTO\s+P[ÚU]BLICO|RESULTADO\s+(?:FINAL|PRELIMINAR)|PRORROGA[ÇC][ÃA]O\s+DE|RECURSO\s+VOLUNT[ÁA]RIO)\s*(?:N[º°o\.]?\s*)?[\d\.\-\/]*.*)/i;
+
+// Padrão editorial do Jornal Oficial: títulos que devem vir centralizados automaticamente
+const CENTERED_ACT_TITLE_REGEX =
+  /^(ERRATA\b|EXTRATO\b|AVISO\b|EDITAL\b|CHAMAMENTO\s+P[ÚU]BLICO\b|RESULTADO\s+(?:FINAL|PRELIMINAR)\b|TERMO\s+DE\b|PRORROGA[ÇC][ÃA]O\s+DE\b|RECURSO\s+VOLUNT[ÁA]RIO\b|ANEXO\s+[IVXLCDM\d]+\b|RESCIS[ÃA]O\b|HOMOLOGA[ÇC][ÃA]O\b|ADJUDICA[ÇC][ÃA]O\b|RATIFICA[ÇC][ÃA]O\b)/i;
+
+const CENTERED_SIGNATURE_LINE_REGEX =
+  /^(\(a\)|Registre-se|Publique-se|Itagua[íi],\s*\d|_{6,}|Assinatura\b|AGENTE\s+CULTURAL$)/i;
 
 const SIGNATURE_START_REGEX = /^\(a\)\s*/i;
 const SIGNATURE_FOLLOWUP_REGEX =
@@ -115,6 +123,25 @@ export function smartFormatActHtml(rawHtml: string): string {
     }
 
     if (tag === "p") {
+      // Títulos que seguem o padrão centralizado (Erratas, Extratos, Avisos, Editais, Resultados, Termos, Anexos)
+      if (text.length <= 160 && CENTERED_ACT_TITLE_REGEX.test(text)) {
+        el.setAttribute("style", "text-align:center;");
+        el.innerHTML = `<strong>${escapeHtml(text)}</strong>`;
+        previousWasActTitle = true;
+        continue;
+      }
+
+      // Subtítulo "Processo Administrativo nº ..." logo após um título de ato -> centraliza seguindo o padrão
+      if (
+        previousWasActTitle &&
+        text.length <= 100 &&
+        /^Processo\s+Administrativo\s+n[º°o\.]?/i.test(text)
+      ) {
+        el.setAttribute("style", "text-align:center;");
+        el.innerHTML = `<strong>${escapeHtml(text)}</strong>`;
+        continue;
+      }
+
       if (ACT_TITLE_LINE_REGEX.test(text)) {
         el.innerHTML = `<strong>${escapeHtml(text)}</strong>`;
         previousWasActTitle = true;
@@ -134,7 +161,7 @@ export function smartFormatActHtml(rawHtml: string): string {
         continue;
       }
 
-      if (/^(\(a\)|Registre-se|Publique-se|Itagua[íi],\s*\d)/i.test(text)) {
+      if (CENTERED_SIGNATURE_LINE_REGEX.test(text)) {
         el.setAttribute("style", "text-align:center;");
         if (/^\(a\)/i.test(text)) {
           el.innerHTML = `<strong>${escapeHtml(text)}</strong>`;
@@ -150,6 +177,27 @@ export function smartFormatActHtml(rawHtml: string): string {
       }
     }
   }
+
+  // 3. Padroniza todas as caixas de secretaria/título (<table> de 1-2 células curtas) no HTML
+  root.querySelectorAll("table").forEach((tbl) => {
+    const cells = tbl.querySelectorAll("td, th");
+    const plain = (tbl.textContent || "").replace(/\s+/g, " ").trim();
+    if (cells.length <= 2 && plain.length > 0 && plain.length <= 160) {
+      tbl.classList.add("gazette-header-box");
+      cells.forEach((cell) => {
+        const htmlCell = cell as HTMLElement;
+        htmlCell.style.removeProperty("text-align");
+        htmlCell.style.removeProperty("font-size");
+        htmlCell.style.removeProperty("font-family");
+        htmlCell.style.removeProperty("background-color");
+        htmlCell.querySelectorAll<HTMLElement>("p, span, strong, b").forEach((el) => {
+          el.style.removeProperty("text-align");
+          el.style.removeProperty("font-size");
+          el.style.removeProperty("font-family");
+        });
+      });
+    }
+  });
 
   return root.innerHTML;
 }
@@ -210,10 +258,29 @@ export function splitHtmlIntoGazetteBlocks(rawHtml: string): DiagramadorBlock[] 
     }
 
     // Detecta cabeçalho de órgão/secretaria (curto, maiúsculo ou padrão de secretaria)
+    // Mas NUNCA transforma em caixa quando faz parte de uma assinatura (logo após data "Itaguaí, ..." ou antes de "(a) ...", CPF/CNPJ, CONTRATANTE)
     const isShortLine = text.length <= 95;
     const isUpper = text === text.toUpperCase() && /[A-ZÀ-Ú]{4,}/.test(text);
+    const prevEl = i > 0 ? children[i - 1] : null;
+    const prevText = prevEl
+      ? cleanGazetteLigatures((prevEl.textContent || "").trim()).replace(/\s+/g, " ")
+      : "";
+    const nextElForCheck = children[i + 1] ?? null;
+    const nextTextForCheck = nextElForCheck
+      ? cleanGazetteLigatures((nextElForCheck.textContent || "").trim()).replace(/\s+/g, " ")
+      : "";
+    const isInsideSignature =
+      /^Itagua[íi],\s*\d/i.test(prevText) ||
+      /^Registre-se|^Publique-se/i.test(prevText) ||
+      SIGNATURE_START_REGEX.test(nextTextForCheck) ||
+      /^(CPF|CNPJ|CONTRATANT|CONTRATAD|MATR[ÍI]CULA)/i.test(nextTextForCheck);
 
-    if (isShortLine && SECTION_HEADER_REGEX.test(text) && (isUpper || tag.startsWith("h"))) {
+    if (
+      !isInsideSignature &&
+      isShortLine &&
+      SECTION_HEADER_REGEX.test(text) &&
+      (isUpper || tag.startsWith("h"))
+    ) {
       flushBuffer();
       // Verifica se a próxima linha é um subtítulo tipo "ATOS DO PODER EXECUTIVO"
       let subtitle: string | undefined;
@@ -271,11 +338,13 @@ export function splitHtmlIntoGazetteBlocks(rawHtml: string): DiagramadorBlock[] 
 }
 
 /**
- * Importa arquivo Word (.docx) usando mammoth direto no navegador
+ * Importa arquivo Word (.docx) preservando numeração multinível fiel (ex.: 20.3., 22.13., 1.1.2.)
+ * antes de converter para HTML com mammoth direto no navegador
  */
 export async function importWordFile(file: File): Promise<ImportResult> {
   const mammoth = await import("mammoth");
-  const arrayBuffer = await file.arrayBuffer();
+  const rawBuffer = await file.arrayBuffer();
+  const arrayBuffer = await bakeDocxMultilevelNumbering(rawBuffer);
   const result = await mammoth.convertToHtml({ arrayBuffer });
 
   const blocks = splitHtmlIntoGazetteBlocks(result.value);
@@ -402,7 +471,11 @@ export async function renderPdfPagesAsImages(
 
   for (let pageNum = 1; pageNum <= total; pageNum++) {
     const page = await pdf.getPage(pageNum);
-    const viewport = page.getViewport({ scale });
+    const baseViewport = page.getViewport({ scale: 1 });
+    // Limita largura máxima em 1240px (~150 DPI A4): mantém nitidez total de impressão
+    // reduzindo o peso do projeto em até 4x (abre e salva muito mais rápido!)
+    const cappedScale = Math.min(scale, 1240 / Math.max(1, baseViewport.width));
+    const viewport = page.getViewport({ scale: Math.max(1, cappedScale) });
     const canvas = document.createElement("canvas");
     canvas.width = Math.floor(viewport.width);
     canvas.height = Math.floor(viewport.height);
@@ -418,7 +491,7 @@ export async function renderPdfPagesAsImages(
       canvas,
     }).promise;
 
-    pageImages.push(canvas.toDataURL("image/jpeg", 0.92));
+    pageImages.push(canvas.toDataURL("image/jpeg", 0.78));
     onPageProgress?.(pageNum, total);
   }
 
@@ -430,24 +503,177 @@ export async function renderPdfPagesAsImages(
 }
 
 /**
+ * Comprime imagens base64 de PDFs já embutidos nos blocos (ideal para edições antigas pesadas > 5MB),
+ * preservando nitidez A4 (até 1240px · JPEG 0.78).
+ */
+export async function compressEmbeddedPdfImagesInBlocks(
+  blocks: DiagramadorBlock[]
+): Promise<{ blocks: DiagramadorBlock[]; savedBytes: number; optimizedCount: number }> {
+  if (typeof window === "undefined") {
+    return { blocks, savedBytes: 0, optimizedCount: 0 };
+  }
+
+  const recompressDataUrl = (dataUrl: string): Promise<string> =>
+    new Promise((resolve) => {
+      const img = new Image();
+      img.onload = () => {
+        try {
+          const maxW = 1240;
+          const ratio = Math.min(1, maxW / Math.max(1, img.naturalWidth));
+          const w = Math.max(1, Math.round(img.naturalWidth * ratio));
+          const h = Math.max(1, Math.round(img.naturalHeight * ratio));
+          const canvas = document.createElement("canvas");
+          canvas.width = w;
+          canvas.height = h;
+          const ctx = canvas.getContext("2d");
+          if (!ctx) {
+            resolve(dataUrl);
+            return;
+          }
+          ctx.fillStyle = "#ffffff";
+          ctx.fillRect(0, 0, w, h);
+          ctx.drawImage(img, 0, 0, w, h);
+          const next = canvas.toDataURL("image/jpeg", 0.78);
+          resolve(next.length < dataUrl.length ? next : dataUrl);
+        } catch {
+          resolve(dataUrl);
+        }
+      };
+      img.onerror = () => resolve(dataUrl);
+      img.src = dataUrl;
+    });
+
+  let savedBytes = 0;
+  let optimizedCount = 0;
+  const nextBlocks: DiagramadorBlock[] = [];
+
+  for (const block of blocks) {
+    if (block.type !== "act-content" || !block.html.includes("data:image/")) {
+      nextBlocks.push(block);
+      continue;
+    }
+
+    const matches = Array.from(
+      block.html.matchAll(/data:image\/(?:jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+/g)
+    );
+    if (matches.length === 0) {
+      nextBlocks.push(block);
+      continue;
+    }
+
+    let updatedHtml = block.html;
+    for (const m of matches) {
+      const orig = m[0];
+      if (orig.length < 140_000) continue; // já está leve (< ~100KB)
+      const smaller = await recompressDataUrl(orig);
+      if (smaller.length < orig.length) {
+        savedBytes += orig.length - smaller.length;
+        optimizedCount++;
+        updatedHtml = updatedHtml.replace(orig, smaller);
+      }
+    }
+    nextBlocks.push({ ...block, html: updatedHtml });
+  }
+
+  return { blocks: nextBlocks, savedBytes, optimizedCount };
+}
+
+/**
  * Desembrulha divs genéricas e listas multinível do Word (<li> com <ol>/<ul>/<table>/<p> aninhados)
  * em elementos de fluxo independentes preservando a numeração exata (start="N"), para que o
  * paginador A4 preencha 100% de cada coluna sem deixar blocos gigantes e espaços em branco.
  */
+const BLOCK_LEVEL_TAGS = new Set([
+  "p",
+  "div",
+  "table",
+  "ul",
+  "ol",
+  "h1",
+  "h2",
+  "h3",
+  "h4",
+  "h5",
+  "h6",
+  "blockquote",
+  "section",
+  "article",
+]);
+
 function flattenFlowElements(container: Element): Element[] {
   const doc = container.ownerDocument;
   const out: Element[] = [];
+  let inlineBuffer: Node[] = [];
 
-  for (const child of Array.from(container.children)) {
+  const flushInlineBuffer = () => {
+    if (inlineBuffer.length === 0) return;
+    const hasContent = inlineBuffer.some(
+      (n) =>
+        (n.textContent || "").trim().length > 0 ||
+        (n.nodeType === Node.ELEMENT_NODE && (n as Element).querySelector("img") !== null)
+    );
+    if (hasContent) {
+      const p = doc.createElement("p");
+      inlineBuffer.forEach((n) => p.appendChild(n.cloneNode(true)));
+      // Se o parágrafo acumulado tiver 3+ <br>, separa em <p> individuais
+      if (p.querySelectorAll("br").length >= 3) {
+        for (const seg of p.innerHTML.split(/<br\s*\/?>/i)) {
+          const cleanSeg = seg.trim();
+          if (!cleanSeg) continue;
+          const subP = doc.createElement("p");
+          subP.innerHTML = cleanSeg;
+          out.push(subP);
+        }
+      } else {
+        out.push(p);
+      }
+    }
+    inlineBuffer = [];
+  };
+
+  for (const node of Array.from(container.childNodes)) {
+    if (node.nodeType === Node.TEXT_NODE) {
+      if ((node.textContent || "").trim().length > 0 || inlineBuffer.length > 0) {
+        inlineBuffer.push(node);
+      }
+      continue;
+    }
+
+    if (node.nodeType !== Node.ELEMENT_NODE) continue;
+
+    const child = node as Element;
     const tag = child.tagName.toLowerCase();
 
+    if (!BLOCK_LEVEL_TAGS.has(tag)) {
+      inlineBuffer.push(child);
+      continue;
+    }
+
+    flushInlineBuffer();
+
     if (tag === "div" && !child.classList.contains("gazette-pdf-embed")) {
-      if (child.children.length > 0) {
+      const hasBlockChildren = Array.from(child.children).some((c) =>
+        BLOCK_LEVEL_TAGS.has(c.tagName.toLowerCase())
+      );
+      if (hasBlockChildren) {
         out.push(...flattenFlowElements(child));
-      } else if ((child.textContent || "").trim()) {
-        const p = doc.createElement("p");
-        p.innerHTML = child.innerHTML;
-        out.push(p);
+      } else if (
+        (child.textContent || "").trim() ||
+        child.querySelector("img, table")
+      ) {
+        if (child.querySelectorAll("br").length >= 3) {
+          for (const seg of child.innerHTML.split(/<br\s*\/?>/i)) {
+            const cleanSeg = seg.trim();
+            if (!cleanSeg) continue;
+            const p = doc.createElement("p");
+            p.innerHTML = cleanSeg;
+            out.push(p);
+          }
+        } else {
+          const p = doc.createElement("p");
+          p.innerHTML = child.innerHTML;
+          out.push(p);
+        }
       }
       continue;
     }
@@ -627,11 +853,13 @@ function flattenFlowElements(container: Element): Element[] {
 
     out.push(child);
   }
+  flushInlineBuffer();
   return out;
 }
 
 /**
  * Converte HTML com divs/listas multinível aninhadas em HTML plano e continuamente paginável.
+ * Possui trava de integridade: nunca descarta conteúdo textual real.
  */
 export function flattenFlowableHtml(html: string): string {
   if (typeof window === "undefined" || !html.trim()) return html;
@@ -640,9 +868,19 @@ export function flattenFlowableHtml(html: string): string {
   const parsed = parser.parseFromString(`<div>${html}</div>`, "text/html");
   const root = parsed.body.firstElementChild;
   if (!root) return html;
+  const originalChars = (root.textContent || "").replace(/\s+/g, "").length;
   const flat = flattenFlowElements(root);
   if (flat.length === 0) return html;
-  return flat.map((el) => el.outerHTML).join("\n");
+  const resultHtml = flat.map((el) => el.outerHTML).join("\n");
+  const resultChars = flat
+    .map((el) => el.textContent || "")
+    .join("")
+    .replace(/\s+/g, "").length;
+  // Trava anti-perda: se por qualquer motivo perder mais de 2% do texto, mantém o HTML original intacto
+  if (originalChars > 0 && resultChars < originalChars * 0.98) {
+    return html;
+  }
+  return resultHtml;
 }
 
 /**
@@ -856,21 +1094,268 @@ export function splitLongActBlocks(blocks: DiagramadorBlock[]): DiagramadorBlock
 }
 
 /**
- * Aplica "Ajuste Inteligente" em todos os blocos existentes do documento
+ * Normaliza um bloco de texto HTML nos padrões oficiais do Jornal Oficial de Itaguaí:
+ * - Limpa espaços duplos e separa palavras coladas de importação (ex.: PadelaSecretário, IIIPOLÍTICA)
+ * - Centraliza títulos oficiais (Errata, Extrato, Aviso, Edital, Chamamento Público, Resultado, etc.)
+ * - Centraliza assinaturas ((a) Nome / Cargo / Matrícula)
+ * - Preserva 100% do conteúdo textual, tabelas e formatações.
  */
-export function applySmartAutoFormat(blocks: DiagramadorBlock[]): DiagramadorBlock[] {
-  const result: DiagramadorBlock[] = [];
-  for (const block of blocks) {
-    if (block.type === "act-content") {
-      const split = splitHtmlIntoGazetteBlocks(block.html);
-      result.push(...split);
-    } else {
-      result.push({
-        ...block,
-        title: block.title?.trim().toUpperCase(),
-        subtitle: block.subtitle?.trim().toUpperCase(),
-      });
+function normalizeActHtmlToGazetteStandard(html: string): string {
+  if (typeof window === "undefined" || !html.trim()) return html;
+  if (html.includes("gazette-pdf-embed") || html.includes("<img")) return html;
+
+  const parser = new DOMParser();
+  const parsed = parser.parseFromString(`<div>${html}</div>`, "text/html");
+  const root = parsed.body.firstElementChild as HTMLElement | null;
+  if (!root) return html;
+
+  // 1. Limpeza de espaços duplos e palavras coladas em TextNodes (sem tocar em tags HTML)
+  const camelWhitelist =
+    /^(Mc|Mac|Di|De|La|Le|Van|Von|eSocial|iPhone|iPad|iOS|macOS|YouTube|LinkedIn|WhatsApp|GitHub|JavaScript|TypeScript|PowerPoint|SharePoint|OneDrive|WordPress|OpenAI|ChatGPT|GovBr|ProCon|DiárioOficial)$/i;
+  const walker = parsed.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  let node: Node | null;
+  while ((node = walker.nextNode())) {
+    const tn = node as Text;
+    const before = tn.nodeValue ?? "";
+    if (!before.trim()) continue;
+    let after = before.replace(/[ \t]{2,}/g, " ");
+    after = after.replace(
+      /([a-zà-öø-ÿ]{3,})([A-ZÀ-ÖØ-Þ][a-zà-öø-ÿ]{3,})/g,
+      (full, left: string, right: string) => {
+        if (camelWhitelist.test(full)) return full;
+        return `${left} ${right}`;
+      }
+    );
+    after = after.replace(
+      /\b(II|III|IV|VI|VII|VIII|IX|XI|XII)([A-ZÀ-ÖØ-Þ]{4,})\b/g,
+      "$1 $2"
+    );
+    if (after !== before) {
+      tn.nodeValue = after;
     }
   }
-  return splitLongActBlocks(result);
+
+  // 2. Centralização automática de títulos oficiais, datas (esquerda, sem negrito) e assinaturas
+  const centeredTitleRe =
+    /^(ERRATA\b|EXTRATO\b|AVISO\b|EDITAL\b|CHAMAMENTO\s+P[ÚU]BLICO\b|RESULTADO\b|HOMOLOGA[ÇC][ÃA]O\b|ADJUDICA[ÇC][ÃA]O\b|TERMO\s+DE\b|PRORROGA[ÇC][ÃA]O\b|RECURSO\b|ANEXO\b|CONVOCA[ÇC][ÃA]O\b|RETIFICA[ÇC][ÃA]O\b|PORTARIA\s+CONJUNTA\b|PROCESSO\s+ADMINISTRATIVO\b)/i;
+  const dateLineRe =
+    /^(?:Itagua[íi](?:\s*[-–/]\s*RJ)?|[A-ZÀ-ÖØ-Þ][a-zà-öø-ÿ]+(?:\s+[A-Za-zÀ-ÖØ-öø-ÿ]+){0,2}(?:\s*[-–/]\s*[A-Z]{2})?),\s*\d{1,2}\s+de\s+[a-zç]+\s+de\s+\d{4}\.?$/i;
+  const ataHeadingRe =
+    /^ATA(?:\s*$|\s+(?:N[º°o]|DA\b|DE\b|DO\b|DOS\b|DAS\b|SESS[ÃA]O\b|COMPLEMENTAR\b|CIRCUNSTANCIADA\b|DE\s+REGISTRO\b))/i;
+  const portariaHeadingRe = /^PORTARIA\b/i;
+  const pluralSignatureRe = /^\(aa\)\s+/i;
+  const inlineRoleSplitRe =
+    /^(\(a\)\s+.+?)\s+((?:Secret[áa]ri[oa]|Subsecret[áa]ri[oa]|Prefeit[oa]|Vice-Prefeit[oa]|Procurador(?:a)?|Controlador(?:a)?|Presidente|Diretor(?:a)?|Ouvidor(?:a)?|Coordenador(?:a)?|Chefe|Gestor(?:a)?|Ordenador(?:a)?)\b.*)$/i;
+  const escHtml = (s: string) =>
+    s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  const isEmptySpacerP = (el: Element | null): boolean =>
+    el !== null &&
+    el.tagName === "P" &&
+    (el.textContent ?? "").replace(/\u00a0/g, "").trim().length === 0 &&
+    !el.querySelector("img, table");
+
+  const paras = Array.from(root.querySelectorAll<HTMLElement>("p"));
+  for (let i = 0; i < paras.length; i++) {
+    const p = paras[i];
+    if (p.closest("table")) continue;
+    const text = (p.textContent ?? "").replace(/\s+/g, " ").trim();
+    if (!text) continue;
+
+    // Antes de títulos de ATA ou PORTARIA: garante 1 Enter editável antes (sem duplicar)
+    if (text.length <= 160 && (ataHeadingRe.test(text) || portariaHeadingRe.test(text))) {
+      const prevEl = p.previousElementSibling;
+      const prevIsHeaderBox =
+        prevEl !== null && prevEl.classList.contains("gazette-header-box");
+      if (prevEl && !isEmptySpacerP(prevEl) && !prevIsHeaderBox && p.parentElement) {
+        const spacer = p.ownerDocument.createElement("p");
+        spacer.innerHTML = "<br>";
+        p.parentElement.insertBefore(spacer, p);
+      }
+      if (ataHeadingRe.test(text)) continue;
+    }
+
+    // Assinatura plural "(aa) ...": mantém alinhada à esquerda e garante 1 Enter editável depois
+    if (pluralSignatureRe.test(text)) {
+      p.style.textAlign = "left";
+      const afterSig = p.nextElementSibling;
+      if (!isEmptySpacerP(afterSig) && p.parentElement) {
+        const spacer = p.ownerDocument.createElement("p");
+        spacer.innerHTML = "<br>";
+        p.parentElement.insertBefore(spacer, p.nextSibling);
+      }
+      continue;
+    }
+
+    // Data oficial (ex.: "Itaguaí, 11 de dezembro de 2026."): esquerda e SEM negrito
+    if (text.length <= 70 && dateLineRe.test(text)) {
+      p.style.textAlign = "left";
+      p.style.removeProperty("font-weight");
+      p.innerHTML = escHtml(text);
+      continue;
+    }
+
+    if (text.length <= 140 && centeredTitleRe.test(text)) {
+      p.style.textAlign = "center";
+      continue;
+    }
+
+    if (SIGNATURE_START_REGEX.test(text)) {
+      p.style.textAlign = "left";
+      p.style.removeProperty("font-weight");
+      let lastSigEl: HTMLElement = p;
+
+      // Garante "(a) Nome" em negrito e alinhado à esquerda; se o cargo vier colado na mesma linha, separa para baixo sem negrito
+      const hasBr = /<br\s*\/?>/i.test(p.innerHTML);
+      if (!hasBr) {
+        const splitRole = text.match(inlineRoleSplitRe);
+        if (splitRole) {
+          p.innerHTML = `<strong>${escHtml(splitRole[1].trim())}</strong>`;
+          if (p.parentElement) {
+            const roleP = p.ownerDocument.createElement("p");
+            roleP.style.textAlign = "left";
+            roleP.innerHTML = escHtml(splitRole[2].trim());
+            p.parentElement.insertBefore(roleP, p.nextSibling);
+            lastSigEl = roleP;
+          }
+        } else {
+          p.innerHTML = `<strong>${escHtml(text)}</strong>`;
+        }
+      } else {
+        const parts = p.innerHTML.split(/(<br\s*\/?>)/i);
+        if (parts.length > 0) {
+          const firstLinePlain = parts[0].replace(/<[^>]+>/g, "").trim();
+          if (firstLinePlain) {
+            parts[0] = `<strong>${escHtml(firstLinePlain)}</strong>`;
+          }
+          for (let k = 2; k < parts.length; k += 2) {
+            const plainPart = parts[k].replace(/<[^>]+>/g, "").trim();
+            if (plainPart) parts[k] = escHtml(plainPart);
+          }
+          p.innerHTML = parts.join("");
+        }
+      }
+      // Alinha à esquerda e tira negrito de até 2 linhas curtas de cargo/matrícula logo abaixo da assinatura
+      for (let j = 1; j <= 2 && i + j < paras.length; j++) {
+        const nextP = paras[i + j];
+        if (nextP.closest("table")) break;
+        const nextText = (nextP.textContent ?? "").replace(/\s+/g, " ").trim();
+        if (nextText.length > 0 && nextText.length <= 95 && SIGNATURE_FOLLOWUP_REGEX.test(nextText)) {
+          nextP.style.textAlign = "left";
+          nextP.style.removeProperty("font-weight");
+          nextP.innerHTML = escHtml(nextText);
+          lastSigEl = nextP;
+        } else {
+          break;
+        }
+      }
+      // Garante 1 Enter real (<p><br></p>) logo após a assinatura (pode ser excluído com Backspace)
+      const afterSig = lastSigEl.nextElementSibling as HTMLElement | null;
+      const alreadyHasBlankLine =
+        afterSig !== null &&
+        afterSig.tagName === "P" &&
+        (afterSig.textContent ?? "").replace(/\u00a0/g, "").trim().length === 0 &&
+        !afterSig.querySelector("img, table");
+      if (!alreadyHasBlankLine && lastSigEl.parentElement) {
+        const spacer = lastSigEl.ownerDocument.createElement("p");
+        spacer.innerHTML = "<br>";
+        lastSigEl.parentElement.insertBefore(spacer, lastSigEl.nextSibling);
+      }
+    }
+  }
+
+  // 3. Padroniza todas as caixas de secretaria/título (<table> de 1-2 células curtas) no HTML
+  root.querySelectorAll("table").forEach((tbl) => {
+    const cells = tbl.querySelectorAll("td, th");
+    const plain = (tbl.textContent || "").replace(/\s+/g, " ").trim();
+    if (cells.length <= 2 && plain.length > 0 && plain.length <= 160) {
+      tbl.classList.add("gazette-header-box");
+      cells.forEach((cell) => {
+        const htmlCell = cell as HTMLElement;
+        htmlCell.style.removeProperty("text-align");
+        htmlCell.style.removeProperty("font-size");
+        htmlCell.style.removeProperty("font-family");
+        htmlCell.style.removeProperty("background-color");
+        htmlCell.querySelectorAll<HTMLElement>("p, span, strong, b").forEach((el) => {
+          el.style.removeProperty("text-align");
+          el.style.removeProperty("font-size");
+          el.style.removeProperty("font-family");
+        });
+      });
+    }
+  });
+
+  return root.innerHTML;
+}
+
+/**
+ * Aplica "Ajuste Inteligente" completo nos padrões oficiais do usuário:
+ * - Normaliza textos (títulos centralizados, assinaturas, espaços duplos, palavras coladas)
+ * - Remove blocos vazios e quebras manuais antigas
+ * - Une automaticamente todos os blocos de texto/tabela consecutivos em fluxo contínuo
+ *   (preservando PDFs embutidos, imagens, caixas de secretaria e blocos de largura total).
+ */
+export function applySmartAutoFormat(blocks: DiagramadorBlock[]): DiagramadorBlock[] {
+  const merged: DiagramadorBlock[] = [];
+
+  for (const rawBlock of blocks) {
+    if (rawBlock.type !== "act-content") {
+      merged.push({
+        ...rawBlock,
+        title: rawBlock.title?.trim().toUpperCase(),
+        subtitle: rawBlock.subtitle?.trim().toUpperCase(),
+        horizontalAlign: "center",
+        customFontFamily: undefined,
+        customFontSizePt: undefined,
+      });
+      continue;
+    }
+
+    const block: DiagramadorBlock = rawBlock.pageBreakBefore
+      ? { ...rawBlock, pageBreakBefore: false }
+      : { ...rawBlock };
+
+    const hasMedia =
+      block.html.includes("gazette-pdf-embed") || block.html.includes("<img");
+    const hasTable = block.html.includes("<table");
+    const plain = block.html
+      .replace(/<[^>]+>/g, "")
+      .replace(/&nbsp;/gi, " ")
+      .trim();
+
+    // Descarta blocos vazios
+    if (!hasMedia && !hasTable && plain.length === 0) continue;
+
+    const isFlowableContent = !block.spanAllColumns && !hasMedia;
+    const flatHtml = isFlowableContent ? flattenFlowableHtml(block.html) : block.html;
+
+    const last = merged[merged.length - 1];
+    const lastIsFlowable =
+      last &&
+      last.type === "act-content" &&
+      !last.spanAllColumns &&
+      !last.html.includes("gazette-pdf-embed") &&
+      !last.html.includes("<img");
+
+    if (isFlowableContent && lastIsFlowable) {
+      last.html = `${last.html}\n${flatHtml}`;
+    } else {
+      merged.push({ ...block, html: flatHtml });
+    }
+  }
+
+  // Normaliza DEPOIS de unir os blocos: assim TODA Portaria, Ata, Data e Assinatura
+  // enxerga o parágrafo real anterior e recebe seu Enter editável sem falhar nas fronteiras!
+  return merged.map((block) => {
+    if (
+      block.type === "act-content" &&
+      !block.html.includes("gazette-pdf-embed") &&
+      !block.html.includes("<img")
+    ) {
+      return {
+        ...block,
+        html: normalizeActHtmlToGazetteStandard(block.html),
+      };
+    }
+    return block;
+  });
 }

@@ -15,6 +15,8 @@ export interface DiagramadorBlock {
   imageWidthPercent?: number;
   customFontFamily?: DiagramadorFontFamily;
   customFontSizePt?: number;
+  customLineHeight?: number;
+  customParaGapPx?: number;
   horizontalAlign?: "left" | "center" | "right";
   verticalAlign?: "top" | "middle" | "bottom";
 }
@@ -100,9 +102,9 @@ export interface DiagramadorDocument {
 export const DEFAULT_DIAGRAMADOR_SETTINGS: DiagramadorSettings = {
   columns: 2,
   fontFamily: "Calibri",
-  fontSizePt: 9.5,
-  lineHeight: 1.25,
-  paragraphSpacingPx: 6,
+  fontSizePt: 9,
+  lineHeight: 1.05,
+  paragraphSpacingPx: 2,
   columnGapMm: 6,
   marginMm: 12,
   marginHorizontalMm: 12,
@@ -113,35 +115,35 @@ export const DEFAULT_DIAGRAMADOR_SETTINGS: DiagramadorSettings = {
   orderedListIndentPx: 22,
   unorderedListIndentPx: 18,
   listItemGapPx: 3,
-  tableFontSizePt: 8,
-  tableCellPaddingY: 3,
-  tableCellPaddingX: 5,
-  tableRowMinHeightPx: 18,
-  tableLineHeight: 1.15,
-  tableTextAlign: "left",
-  boxFontFamily: "inherit",
-  boxFontSizePt: 9.5,
+  tableFontSizePt: 6.5,
+  tableCellPaddingY: 2,
+  tableCellPaddingX: 3,
+  tableRowMinHeightPx: 10,
+  tableLineHeight: 1,
+  tableTextAlign: "center",
+  boxFontFamily: "Calibri",
+  boxFontSizePt: 10,
   boxTextAlign: "center",
   boxBorderPx: 1.5,
   boxBgColor: "#ffffff",
   includeCover: true,
   includeExpediente: true,
-  includeBackCover: false,
+  includeBackCover: true,
   coverColor: "#0B63A8",
-  coverHeaderSizePt: 10.5,
+  coverHeaderSizePt: 14,
   coverHeaderTrackingEm: 0.14,
-  coverTitleSizePt: 52,
-  coverTitleTrackingEm: -0.02,
-  coverMetaSizePt: 9.5,
-  coverLineGapPx: 8,
-  coverFooterSizePt: 9.5,
+  coverTitleSizePt: 76,
+  coverTitleTrackingEm: -0.01,
+  coverMetaSizePt: 14.5,
+  coverLineGapPx: 7,
+  coverFooterSizePt: 10,
   coverCrestSizeMm: 110,
-  runningHeaderSizePt: 8.5,
-  runningHeaderCrestPx: 20,
-  expedienteHeaderSizePt: 9.5,
-  expedienteTitleSizePt: 34,
-  expedienteCrestPx: 56,
-  expedienteBodySizePt: 7.6,
+  runningHeaderSizePt: 8,
+  runningHeaderCrestPx: 18,
+  expedienteHeaderSizePt: 10.5,
+  expedienteTitleSizePt: 56,
+  expedienteCrestPx: 54,
+  expedienteBodySizePt: 9,
 };
 
 export function formatPortugueseFullDate(date = new Date()): string {

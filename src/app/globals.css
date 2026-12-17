@@ -46,6 +46,7 @@
     opacity: 0;
     transform: translateY(8px) scale(0.995);
   }
+
   to {
     opacity: 1;
     transform: translateY(0) scale(1);
@@ -56,6 +57,7 @@
   from {
     opacity: 0;
   }
+
   to {
     opacity: 1;
   }
@@ -66,13 +68,30 @@
     opacity: 0;
     transform: scale(0.96) translateY(6px);
   }
+
   to {
     opacity: 1;
     transform: scale(1) translateY(0);
   }
 }
 
+@keyframes blockLocatePulse {
+  0% {
+    background-color: rgba(251, 191, 36, 0.28);
+    box-shadow: 0 0 0 4px rgba(251, 191, 36, 0.35);
+  }
+
+  100% {
+    background-color: transparent;
+    box-shadow: 0 0 0 0 rgba(251, 191, 36, 0);
+  }
+}
+
 @layer utilities {
+  .animate-block-locate {
+    animation: blockLocatePulse 1.3s cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+
   .animate-page-enter {
     animation: pageEnter 280ms cubic-bezier(0.22, 1, 0.36, 1) both;
   }
@@ -90,11 +109,17 @@
   }
 
   .tactile-card {
-    @apply rounded-2xl border border-zinc-200/80 bg-white shadow-[0_1px_2px_rgba(15,23,42,0.03),0_6px_20px_-10px_rgba(15,23,42,0.06)] transition-all duration-200 ease-out hover:-translate-y-0.5 hover:border-primary/35 hover:shadow-[0_14px_32px_-14px_rgba(29,78,216,0.18)] active:scale-[0.985];
+    @apply rounded-2xl border border-zinc-200/80 bg-white transition-all duration-200 ease-out hover:-translate-y-0.5 hover:border-primary/35 active:scale-[0.985];
+    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03), 0 6px 20px -10px rgba(15, 23, 42, 0.06);
+  }
+
+  .tactile-card:hover {
+    box-shadow: 0 14px 32px -14px rgba(29, 78, 216, 0.18);
   }
 }
 
 @media (prefers-reduced-motion: reduce) {
+
   .animate-page-enter,
   .animate-fade-in,
   .animate-scale-in {
@@ -102,7 +127,43 @@
   }
 }
 
+/* Scrollbars nítidas (horizontal e vertical) na prancheta A4 do Diagramador */
+.diagramador-canvas-viewport {
+  scrollbar-width: auto;
+  scrollbar-color: #94a3b8 #e4e4e7;
+}
+
+.diagramador-canvas-viewport::-webkit-scrollbar {
+  width: 11px;
+  height: 11px;
+}
+
+.diagramador-canvas-viewport::-webkit-scrollbar-track {
+  background: #e4e4e7;
+  border-radius: 9999px;
+}
+
+.diagramador-canvas-viewport::-webkit-scrollbar-thumb {
+  background: #94a3b8;
+  border-radius: 9999px;
+  border: 2px solid #e4e4e7;
+}
+
+.diagramador-canvas-viewport::-webkit-scrollbar-thumb:hover {
+  background: #64748b;
+}
+
 /* Estilos do Diagramador de Edição (A4 & Impressão/PDF) */
+@media screen {
+  /* Virtualização nativa do navegador: páginas A4 fora da tela não consomem layout/pintura,
+     deixando edições de 35-60+ páginas leves como se tivessem 3 páginas! */
+  .gazette-sheet {
+    content-visibility: auto;
+    contain-intrinsic-size: 210mm 297mm;
+    contain: layout style paint;
+  }
+}
+
 .gazette-content {
   overflow-wrap: break-word;
   word-wrap: break-word;
@@ -150,8 +211,14 @@
   margin-bottom: var(--gazette-para-gap, 6px) !important;
   padding-top: 0 !important;
   padding-bottom: 0 !important;
-  orphans: 2;
-  widows: 2;
+  orphans: 1;
+  widows: 1;
+}
+
+/* Parágrafo que continua na página seguinte: última linha justificada até a margem direita (padrão InDesign) */
+.gazette-content p[data-para-continued="true"] {
+  margin-bottom: 0 !important;
+  text-align-last: justify;
 }
 
 .gazette-content p.gazette-ementa {
@@ -195,8 +262,8 @@
   margin-bottom: 0;
 }
 
-.gazette-content li > ul,
-.gazette-content li > ol {
+.gazette-content li>ul,
+.gazette-content li>ol {
   margin-top: 2px;
   margin-bottom: 0;
   padding-left: var(--gazette-nested-indent, 10px);
@@ -211,6 +278,13 @@
   margin: 4px 0 6px;
   font-size: var(--gazette-tbl-font, 8pt);
   line-height: var(--gazette-tbl-lh, 1.15);
+}
+
+.gazette-content table.gazette-table-resizing,
+.gazette-content table.gazette-table-resizing td,
+.gazette-content table.gazette-table-resizing th {
+  user-select: none !important;
+  border-color: #2563eb !important;
 }
 
 .gazette-content thead {
@@ -254,8 +328,12 @@
   border-color: #18181b;
   border-width: var(--gazette-box-border, 1.5px);
   border-style: solid;
-  margin-top: var(--gazette-para-gap, 6px) !important;
-  margin-bottom: var(--gazette-para-gap, 6px) !important;
+  margin-top: max(10px, var(--gazette-para-gap, 6px)) !important;
+  margin-bottom: max(12px, var(--gazette-para-gap, 6px)) !important;
+}
+
+.gazette-content .gazette-header-box:first-child {
+  margin-top: 0 !important;
 }
 
 .gazette-content table.gazette-header-box {

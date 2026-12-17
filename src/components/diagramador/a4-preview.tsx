@@ -1,7 +1,7 @@
 "use client";
 
-import { useEffect, useRef, useState, type CSSProperties } from "react";
-import { Maximize2, Minimize2, Minus, Plus, Trash2 } from "lucide-react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { Combine, GripVertical, Maximize2, Minimize2, Minus, Plus, Trash2 } from "lucide-react";
 import type {
   DiagramadorBlock,
   DiagramadorDocument,
@@ -9,46 +9,250 @@ import type {
   ExpedienteData,
 } from "@/types/diagramador";
 
+export interface BlockPageSliceInfo {
+  page: number;
+  text: string;
+}
+
 interface A4PreviewProps {
   doc: DiagramadorDocument;
   zoom: number;
   viewMode?: "single" | "spread";
+  spellCheckEnabled?: boolean;
+  highlightedBlockId?: string | null;
   selectedBlockId: string | null;
   onSelectBlock: (id: string) => void;
   onUpdateBlock: (id: string, patch: Partial<DiagramadorBlock>) => void;
   onDeleteBlock: (id: string) => void;
+  onMergeBlockWithNext?: (id: string) => void;
+  onOpenSuperEditor?: (id: string) => void;
+  onInsertCalhauAfter?: (id: string, suggestedHeightMm?: number) => void;
+  mergeableBlockIds?: Set<string>;
+  onReorderBlock?: (
+    sourceId: string,
+    targetId: string,
+    position: "before" | "after"
+  ) => void;
   onUpdateMetadata: (patch: Partial<DiagramadorMetadata>) => void;
   onUpdateExpediente: (patch: Partial<ExpedienteData>) => void;
   onPageCountChange?: (totalPages: number) => void;
+  onBlockPagesChange?: (map: Record<string, BlockPageSliceInfo[]>) => void;
 }
 
 function EditableActBlock({
   block,
+  sliceStart,
+  sliceEnd,
+  sliceKind,
   isSelected,
+  isHighlighted,
+  isDragging,
+  dropPosition,
+  canMergeWithNext,
+  spellCheckEnabled,
+  defaultLineHeight,
+  defaultParaGapPx,
   zoom,
   onSelect,
   onChangeHtml,
   onResizeImage,
+  onStretchTextBlock,
   onToggleSpanAll,
   onDelete,
+  onMergeWithNext,
+  onOpenSuperEditor,
+  onInsertCalhauAfter,
+  onDragStartBlock,
+  onDragOverBlock,
+  onDropOnBlock,
+  onDragEndBlock,
 }: {
   block: DiagramadorBlock;
+  sliceStart?: number;
+  sliceEnd?: number;
+  sliceKind?: "children" | "list" | "table" | "para-head" | "para-tail";
   isSelected: boolean;
+  isHighlighted?: boolean;
+  isDragging?: boolean;
+  dropPosition?: "before" | "after" | null;
+  canMergeWithNext?: boolean;
+  spellCheckEnabled: boolean;
+  defaultLineHeight: number;
+  defaultParaGapPx: number;
   zoom: number;
   onSelect: () => void;
   onChangeHtml: (nextHtml: string) => void;
   onResizeImage: (widthPercent: number) => void;
+  onStretchTextBlock: (patch: {
+    customLineHeight?: number;
+    customParaGapPx?: number;
+  }) => void;
   onToggleSpanAll: () => void;
   onDelete: () => void;
+  onMergeWithNext?: () => void;
+  onOpenSuperEditor?: () => void;
+  onInsertCalhauAfter?: (suggestedHeightMm?: number) => void;
+  onDragStartBlock?: (e: React.DragEvent) => void;
+  onDragOverBlock?: (e: React.DragEvent) => void;
+  onDropOnBlock?: (e: React.DragEvent) => void;
+  onDragEndBlock?: () => void;
 }) {
   const ref = useRef<HTMLDivElement | null>(null);
   const boxRef = useRef<HTMLDivElement | null>(null);
   const initializedRef = useRef<boolean>(false);
   const lastHtmlRef = useRef<string>(block.html);
   const isPdfBlock = block.html.includes("gazette-pdf-embed");
-  const isCalhau = block.html.includes('data-pdf-name="Calhau');
+  const isCalhau =
+    block.html.includes('data-pdf-name="Calhau') ||
+    block.html.includes("gazette-calhau-box");
   const widthPct = block.imageWidthPercent ?? 100;
   const [draggingWidth, setDraggingWidth] = useState<number | null>(null);
+  const [draggingCalhauMm, setDraggingCalhauMm] = useState<number | null>(null);
+
+  // Autopreenchimento imediato até o final da coluna quando o Calhau é inserido com essa opção ativa
+  useEffect(() => {
+    if (!isCalhau || !block.html.includes('data-calhau-autofill="true"')) return;
+    const timer = window.setTimeout(() => {
+      const root = ref.current;
+      if (!root) return;
+      const calhauEl = root.querySelector(".gazette-calhau-box") as HTMLElement | null;
+      const contentEl = root.closest(".gazette-content") as HTMLElement | null;
+      if (!calhauEl || !contentEl) return;
+      const cRect = contentEl.getBoundingClientRect();
+      const bRect = calhauEl.getBoundingClientRect();
+      const remainingPx = cRect.bottom - bRect.top;
+      const pxPerMm = Math.max(0.25, zoom) * (96 / 25.4);
+      const targetMm = Math.max(14, Math.min(255, Math.floor(remainingPx / pxPerMm - 2)));
+      calhauEl.removeAttribute("data-calhau-autofill");
+      calhauEl.style.width = "100%";
+      calhauEl.style.height = `${targetMm}mm`;
+      const updated = root.innerHTML;
+      lastHtmlRef.current = updated;
+      onChangeHtml(updated);
+    }, 60);
+    return () => window.clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isCalhau, block.html]);
+  const [stretchingText, setStretchingText] = useState<{
+    mode: "pull-back" | "push-next";
+    pushedCount: number;
+  } | null>(null);
+  const [tableBarPos, setTableBarPos] = useState<{ top: number; left: number } | null>(null);
+  const activeTableCellRef = useRef<HTMLTableCellElement | null>(null);
+
+  const updateActiveTableCellFromSelection = () => {
+    const container = ref.current;
+    if (!container) return;
+    const sel = window.getSelection();
+    if (!sel || sel.rangeCount === 0) {
+      activeTableCellRef.current = null;
+      setTableBarPos(null);
+      return;
+    }
+    const anchor = sel.anchorNode;
+    const el = anchor instanceof HTMLElement ? anchor : anchor?.parentElement ?? null;
+    const cell = el?.closest("td, th") as HTMLTableCellElement | null;
+    const table = cell?.closest("table") as HTMLTableElement | null;
+
+    if (
+      cell &&
+      table &&
+      container.contains(table) &&
+      !table.classList.contains("gazette-header-box")
+    ) {
+      activeTableCellRef.current = cell;
+      const boxRect = container.getBoundingClientRect();
+      const tblRect = table.getBoundingClientRect();
+      const scale = Math.max(0.25, zoom);
+      const top = Math.max(0, (tblRect.top - boxRect.top) / scale - 24);
+      const left = Math.max(0, (tblRect.left - boxRect.left) / scale);
+      setTableBarPos({ top, left });
+    } else {
+      activeTableCellRef.current = null;
+      setTableBarPos(null);
+    }
+  };
+
+  const runTableMutation = (action: "del-row" | "del-col" | "add-row" | "add-col") => {
+    const cell = activeTableCellRef.current;
+    const container = ref.current;
+    if (!cell || !container || !container.contains(cell)) return;
+    const row = cell.parentElement as HTMLTableRowElement | null;
+    const table = cell.closest("table") as HTMLTableElement | null;
+    if (!row || !table) return;
+
+    const colIdx = cell.cellIndex;
+
+    if (action === "del-row") {
+      if (table.rows.length <= 1) {
+        table.remove();
+      } else {
+        row.remove();
+      }
+    } else if (action === "del-col") {
+      const maxCols = Math.max(...Array.from(table.rows).map((r) => r.cells.length));
+      if (maxCols <= 1) {
+        table.remove();
+      } else {
+        Array.from(table.rows).forEach((r) => {
+          if (colIdx >= 0 && colIdx < r.cells.length) {
+            r.deleteCell(colIdx);
+          }
+        });
+        const colgroup = table.querySelector(":scope > colgroup");
+        if (colgroup) {
+          const cols = Array.from(colgroup.querySelectorAll("col"));
+          if (colIdx >= 0 && colIdx < cols.length) {
+            cols[colIdx].remove();
+          }
+          // Re-normaliza larguras das colunas restantes para somar 100%
+          const remCols = Array.from(colgroup.querySelectorAll("col"));
+          if (remCols.length > 0) {
+            const vals = remCols.map((c) => parseFloat(c.style.width) || 100 / remCols.length);
+            const sum = vals.reduce((a, b) => a + b, 0) || 100;
+            remCols.forEach((c, i) => {
+              c.style.width = `${((vals[i] / sum) * 100).toFixed(2)}%`;
+            });
+          }
+        }
+      }
+    } else if (action === "add-row") {
+      const newRow = document.createElement("tr");
+      for (let i = 0; i < row.cells.length; i++) {
+        const td = document.createElement("td");
+        td.innerHTML = "<p><br></p>";
+        newRow.appendChild(td);
+      }
+      row.parentNode?.insertBefore(newRow, row.nextSibling);
+    } else if (action === "add-col") {
+      Array.from(table.rows).forEach((r, rIdx) => {
+        const isHeader = r.parentElement?.tagName === "THEAD" || (rIdx === 0 && r.cells[0]?.tagName === "TH");
+        const newCell = document.createElement(isHeader ? "th" : "td");
+        newCell.innerHTML = "<p><br></p>";
+        const refCell = r.cells[colIdx + 1] ?? null;
+        r.insertBefore(newCell, refCell);
+      });
+      const colgroup = table.querySelector(":scope > colgroup");
+      if (colgroup) {
+        const newCol = document.createElement("col");
+        newCol.style.width = "15%";
+        const cols = Array.from(colgroup.querySelectorAll("col"));
+        colgroup.insertBefore(newCol, cols[colIdx + 1] ?? null);
+        const allCols = Array.from(colgroup.querySelectorAll("col"));
+        const vals = allCols.map((c) => parseFloat(c.style.width) || 100 / allCols.length);
+        const sum = vals.reduce((a, b) => a + b, 0) || 100;
+        allCols.forEach((c, i) => {
+          c.style.width = `${((vals[i] / sum) * 100).toFixed(2)}%`;
+        });
+      }
+    }
+
+    activeTableCellRef.current = null;
+    setTableBarPos(null);
+    const updated = container.innerHTML;
+    lastHtmlRef.current = updated;
+    onChangeHtml(updated);
+  };
 
   useEffect(() => {
     if (!ref.current) return;
@@ -59,6 +263,16 @@ function EditableActBlock({
       return;
     }
     if (block.html !== lastHtmlRef.current) {
+      // Enquanto o usuário digita normalmente, evita sobrescrever o DOM por pequenas diferenças de serialização
+      // (evita perder cursor). Porém, se o paginador fatiou o bloco e empurrou excesso para a página seguinte
+      // (diferença relevante de tamanho), atualiza o DOM imediatamente para o texto fluir sem cortar!
+      const liveLen = ref.current.innerHTML.length;
+      const nextLen = block.html.length;
+      const isPaginationTrim = Math.abs(liveLen - nextLen) > 40;
+      if (document.activeElement === ref.current && !isPaginationTrim) {
+        lastHtmlRef.current = block.html;
+        return;
+      }
       ref.current.innerHTML = block.html;
       lastHtmlRef.current = block.html;
     }
@@ -118,18 +332,49 @@ function EditableActBlock({
     return (
       <div
         ref={boxRef}
+        draggable={draggingWidth === null}
+        onDragStart={(e) => {
+          if (draggingWidth !== null) {
+            e.preventDefault();
+            return;
+          }
+          onDragStartBlock?.(e);
+        }}
+        onDragOver={onDragOverBlock}
+        onDrop={onDropOnBlock}
+        onDragEnd={onDragEndBlock}
         onClick={onSelect}
         style={{
           columnSpan: block.spanAllColumns ? "all" : "none",
         }}
-        className={`group relative cursor-pointer rounded-[2px] transition print:ring-0 ${
+        className={`group relative cursor-grab rounded-[2px] transition active:cursor-grabbing print:ring-0 ${
           block.spanAllColumns ? "gazette-span-all" : ""
-        } ${
+        } ${isDragging ? "opacity-45" : ""} ${
           isSelected || draggingWidth !== null
             ? "ring-2 ring-primary/60 ring-offset-1"
             : "hover:ring-2 hover:ring-zinc-300"
         }`}
       >
+        {dropPosition === "before" && (
+          <div className="pointer-events-none absolute -top-1 left-0 right-0 z-30 h-[3px] rounded-full bg-blue-600 shadow-[0_0_8px_rgba(37,99,235,0.65)] print:hidden" />
+        )}
+        {dropPosition === "after" && (
+          <div className="pointer-events-none absolute -bottom-1 left-0 right-0 z-30 h-[3px] rounded-full bg-blue-600 shadow-[0_0_8px_rgba(37,99,235,0.65)] print:hidden" />
+        )}
+
+        {/* Alça de arrastar (canto superior esquerdo) */}
+        <div
+          className={`absolute left-1.5 top-1.5 z-10 inline-flex cursor-grab items-center gap-0.5 rounded-lg border border-blue-200 bg-white/95 px-1.5 py-0.5 text-[10px] font-semibold text-blue-700 shadow-sm backdrop-blur transition active:cursor-grabbing print:hidden ${
+            isSelected || draggingWidth !== null
+              ? "opacity-100"
+              : "opacity-0 group-hover:opacity-100"
+          }`}
+          title="Arraste para mudar a posição deste bloco na edição"
+        >
+          <GripVertical className="h-3 w-3" />
+          Mover
+        </div>
+
         {/* Barra flutuante compacta: tamanho (- / %) / + e Remover */}
         <div
           className={`absolute right-1.5 top-1.5 z-10 flex items-center gap-1 rounded-lg border border-zinc-200 bg-white/95 px-1.5 py-0.5 text-[10px] font-semibold text-zinc-700 shadow-sm backdrop-blur transition print:hidden ${
@@ -162,6 +407,79 @@ function EditableActBlock({
             <Plus className="h-3 w-3" />
           </button>
           <span className="mx-0.5 h-3 w-px bg-zinc-200" />
+          {!isCalhau && onInsertCalhauAfter && (
+            <>
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  const root = ref.current;
+                  let suggestedMm: number | undefined;
+                  if (root) {
+                    const contentEl = root.closest(".gazette-content") as HTMLElement | null;
+                    if (contentEl) {
+                      const remainingPx =
+                        contentEl.getBoundingClientRect().bottom -
+                        root.getBoundingClientRect().bottom;
+                      const pxPerMm = Math.max(0.25, zoom) * (96 / 25.4);
+                      const mm = Math.floor(remainingPx / pxPerMm - 3);
+                      if (mm >= 14 && mm <= 240) suggestedMm = mm;
+                    }
+                  }
+                  onSelect();
+                  onInsertCalhauAfter(suggestedMm);
+                }}
+                className="inline-flex items-center gap-0.5 rounded bg-indigo-50 px-1.5 py-0.5 text-indigo-700 transition hover:bg-indigo-100"
+                title="Inserir Calhau exatamente no espaço em branco abaixo deste PDF"
+              >
+                + Calhau abaixo
+              </button>
+              <span className="mx-0.5 h-3 w-px bg-zinc-200" />
+            </>
+          )}
+          {isCalhau && (
+            <>
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  const root = ref.current;
+                  if (!root) return;
+                  const calhauEl =
+                    (root.querySelector(".gazette-calhau-box") as HTMLElement | null) ??
+                    (root.querySelector(".gazette-pdf-embed") as HTMLElement | null);
+                  const contentEl = root.closest(".gazette-content") as HTMLElement | null;
+                  if (!calhauEl || !contentEl) return;
+                  const cRect = contentEl.getBoundingClientRect();
+                  const bRect = calhauEl.getBoundingClientRect();
+                  const remainingPx = cRect.bottom - bRect.top;
+                  const pxPerMm = Math.max(0.25, zoom) * (96 / 25.4);
+                  const targetMm = Math.max(
+                    14,
+                    Math.min(255, Math.floor(remainingPx / pxPerMm - 1.5))
+                  );
+                  calhauEl.classList.add("gazette-calhau-box");
+                  calhauEl.style.width = "100%";
+                  calhauEl.style.height = `${targetMm}mm`;
+                  calhauEl.style.overflow = "hidden";
+                  const img = calhauEl.querySelector("img") as HTMLImageElement | null;
+                  if (img && !calhauEl.textContent?.trim()) {
+                    img.style.width = "100%";
+                    img.style.height = "100%";
+                    if (!img.style.objectFit) img.style.objectFit = "cover";
+                  }
+                  const updated = root.innerHTML;
+                  lastHtmlRef.current = updated;
+                  onChangeHtml(updated);
+                }}
+                className="inline-flex items-center gap-0.5 rounded bg-blue-50 px-1.5 py-0.5 text-blue-700 transition hover:bg-blue-100"
+                title="Preencher verticalmente daqui até o rodapé da coluna"
+              >
+                ↕ Preencher coluna
+              </button>
+              <span className="mx-0.5 h-3 w-px bg-zinc-200" />
+            </>
+          )}
           <button
             type="button"
             onClick={(e) => {
@@ -207,6 +525,70 @@ function EditableActBlock({
           className="outline-none"
         />
 
+        {/* Alça inferior para esticar/encolher altura do Calhau ao vivo com o mouse */}
+        {isCalhau && (
+          <div
+            onPointerDown={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              onSelect();
+              const root = ref.current;
+              if (!root) return;
+              const calhauEl =
+                (root.querySelector(".gazette-calhau-box") as HTMLElement | null) ??
+                (root.querySelector(".gazette-pdf-embed") as HTMLElement | null);
+              if (!calhauEl) return;
+              const pxPerMm = Math.max(0.25, zoom) * (96 / 25.4);
+              const startY = e.clientY;
+              const startHeightMm = Math.max(
+                14,
+                Math.round(calhauEl.getBoundingClientRect().height / pxPerMm)
+              );
+              const prevCursor = document.body.style.cursor;
+              document.body.style.cursor = "ns-resize";
+
+              calhauEl.classList.add("gazette-calhau-box");
+              calhauEl.style.width = "100%";
+              calhauEl.style.overflow = "hidden";
+              const img = calhauEl.querySelector("img") as HTMLImageElement | null;
+              if (img && !calhauEl.textContent?.trim()) {
+                img.style.width = "100%";
+                img.style.height = "100%";
+                if (!img.style.objectFit) img.style.objectFit = "cover";
+              }
+
+              let latestMm = startHeightMm;
+              const onMove = (ev: PointerEvent) => {
+                const dyMm = (ev.clientY - startY) / pxPerMm;
+                latestMm = Math.max(12, Math.min(260, Math.round(startHeightMm + dyMm)));
+                calhauEl.style.height = `${latestMm}mm`;
+                setDraggingCalhauMm(latestMm);
+              };
+              const onUp = () => {
+                window.removeEventListener("pointermove", onMove);
+                window.removeEventListener("pointerup", onUp);
+                document.body.style.cursor = prevCursor;
+                setDraggingCalhauMm(null);
+                if (ref.current) {
+                  const updated = ref.current.innerHTML;
+                  lastHtmlRef.current = updated;
+                  onChangeHtml(updated);
+                }
+              };
+              window.addEventListener("pointermove", onMove);
+              window.addEventListener("pointerup", onUp);
+            }}
+            title="Arraste para baixo ou para cima para preencher a altura da coluna"
+            className={`absolute -bottom-2.5 left-1/2 z-20 flex -translate-x-1/2 cursor-ns-resize select-none items-center gap-1 rounded-full border border-blue-300 bg-white/95 px-2.5 py-0.5 text-[9.5px] font-semibold text-blue-700 shadow-sm backdrop-blur transition hover:bg-blue-50 print:hidden ${
+              isSelected || draggingCalhauMm !== null
+                ? "opacity-100"
+                : "opacity-0 group-hover:opacity-100"
+            }`}
+          >
+            {draggingCalhauMm !== null ? `Altura: ${draggingCalhauMm} mm` : "↕ Altura do Calhau"}
+          </div>
+        )}
+
         {/* Alça tátil de arrastar para redimensionar na mão (canto inferior direito) */}
         <div
           onPointerDown={startPointerResize}
@@ -232,40 +614,694 @@ function EditableActBlock({
     return stripped.length === 0;
   };
 
-  return (
-    <div
-      ref={ref}
-      data-diagramador-block-id={block.id}
-      contentEditable
-      suppressContentEditableWarning
-      onFocus={onSelect}
-      onClick={onSelect}
-      onKeyDown={(e) => {
-        if (
-          (e.key === "Backspace" || e.key === "Delete") &&
-          ref.current &&
-          isVisuallyEmpty(ref.current.innerHTML)
-        ) {
-          e.preventDefault();
-          onDelete();
+  const adjustTableUniformHeight = (table: HTMLTableElement, deltaPx: number) => {
+    const container = ref.current;
+    if (!container || !container.contains(table)) return;
+    const cs = window.getComputedStyle(table);
+    const currPy = parseFloat(table.style.getPropertyValue("--gazette-tbl-py")) || parseFloat(cs.getPropertyValue("--gazette-tbl-py")) || 3;
+    const currRowH = parseFloat(table.style.getPropertyValue("--gazette-tbl-row-h")) || parseFloat(cs.getPropertyValue("--gazette-tbl-row-h")) || 18;
+    const nextPy = Math.max(1, Math.min(24, Math.round(currPy + deltaPx * 0.5)));
+    const nextRowH = Math.max(12, Math.min(80, Math.round(currRowH + deltaPx * 2)));
+    table.style.setProperty("--gazette-tbl-py", `${nextPy}px`);
+    table.style.setProperty("--gazette-tbl-row-h", `${nextRowH}px`);
+    const updated = container.innerHTML;
+    lastHtmlRef.current = updated;
+    onChangeHtml(updated);
+  };
+
+  // Detecta se o ponteiro está na borda inferior da tabela (para esticar/compactar altura de todas as linhas uniformemente)
+  const findResizableTableBottom = (
+    target: EventTarget | null,
+    clientY: number
+  ): HTMLTableElement | null => {
+    if (!(target instanceof HTMLElement)) return null;
+    const cell = target.closest("td, th") as HTMLTableCellElement | null;
+    if (!cell || !ref.current?.contains(cell)) return null;
+    const table = cell.closest("table") as HTMLTableElement | null;
+    if (!table || table.classList.contains("gazette-header-box")) return null;
+    const row = cell.parentElement as HTMLTableRowElement | null;
+    if (!row) return null;
+    const lastRow = table.rows[table.rows.length - 1];
+    if (row !== lastRow) return null;
+    const tblRect = table.getBoundingClientRect();
+    if (Math.abs(tblRect.bottom - clientY) <= 7) {
+      return table;
+    }
+    return null;
+  };
+
+  // Detecta se o ponteiro está sobre a borda de uma coluna de tabela (para redimensionar com o mouse)
+  const findResizableColumnBorder = (
+    target: EventTarget | null,
+    clientX: number
+  ): { table: HTMLTableElement; leftColIdx: number } | null => {
+    if (!(target instanceof HTMLElement)) return null;
+    const cell = target.closest("td, th") as HTMLTableCellElement | null;
+    if (!cell || !ref.current?.contains(cell)) return null;
+    const table = cell.closest("table") as HTMLTableElement | null;
+    if (!table || table.classList.contains("gazette-header-box")) return null;
+    const row = cell.parentElement as HTMLTableRowElement | null;
+    if (!row) return null;
+
+    const cells = Array.from(row.cells);
+    const cellIdx = cells.indexOf(cell);
+    if (cellIdx === -1 || cells.length < 2) return null;
+
+    const rect = cell.getBoundingClientRect();
+    const threshold = 7;
+
+    // Borda direita da célula (exceto última coluna)
+    if (cellIdx < cells.length - 1 && Math.abs(rect.right - clientX) <= threshold) {
+      return { table, leftColIdx: cellIdx };
+    }
+    // Borda esquerda da célula (exceto primeira coluna)
+    if (cellIdx > 0 && Math.abs(clientX - rect.left) <= threshold) {
+      return { table, leftColIdx: cellIdx - 1 };
+    }
+    return null;
+  };
+
+  const handleTablePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!ref.current) return;
+    const hitCol = findResizableColumnBorder(e.target, e.clientX);
+    if (hitCol) {
+      ref.current.style.cursor = "col-resize";
+      return;
+    }
+    const hitBottom = findResizableTableBottom(e.target, e.clientY);
+    ref.current.style.cursor = hitBottom ? "ns-resize" : "";
+  };
+
+  const handleTablePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0 || !ref.current) return;
+
+    // 1. Arrastar a borda inferior da tabela -> ajusta a altura de TODAS as linhas uniformemente
+    const hitBottomTable = findResizableTableBottom(e.target, e.clientY);
+    if (hitBottomTable && !findResizableColumnBorder(e.target, e.clientX)) {
+      e.preventDefault();
+      e.stopPropagation();
+      onSelect();
+      const rowCount = Math.max(1, hitBottomTable.rows.length);
+      const cs = window.getComputedStyle(hitBottomTable);
+      const startPy =
+        parseFloat(hitBottomTable.style.getPropertyValue("--gazette-tbl-py")) ||
+        parseFloat(cs.getPropertyValue("--gazette-tbl-py")) ||
+        3;
+      const startRowH =
+        parseFloat(hitBottomTable.style.getPropertyValue("--gazette-tbl-row-h")) ||
+        parseFloat(cs.getPropertyValue("--gazette-tbl-row-h")) ||
+        18;
+      const startY = e.clientY;
+      const prevCursor = document.body.style.cursor;
+      document.body.style.cursor = "ns-resize";
+      hitBottomTable.classList.add("gazette-table-resizing");
+
+      const onMove = (ev: PointerEvent) => {
+        const dy = (ev.clientY - startY) / Math.max(0.25, zoom);
+        const perRowDelta = dy / rowCount;
+        const nextRowH = Math.max(12, Math.min(80, Math.round(startRowH + perRowDelta)));
+        const nextPy = Math.max(1, Math.min(24, Math.round(startPy + perRowDelta * 0.35)));
+        hitBottomTable.style.setProperty("--gazette-tbl-row-h", `${nextRowH}px`);
+        hitBottomTable.style.setProperty("--gazette-tbl-py", `${nextPy}px`);
+      };
+
+      const onUp = () => {
+        window.removeEventListener("pointermove", onMove);
+        window.removeEventListener("pointerup", onUp);
+        document.body.style.cursor = prevCursor;
+        hitBottomTable.classList.remove("gazette-table-resizing");
+        if (ref.current) {
+          ref.current.style.cursor = "";
+          const updated = ref.current.innerHTML;
+          lastHtmlRef.current = updated;
+          onChangeHtml(updated);
         }
-      }}
-      onInput={(e) => {
-        const updated = e.currentTarget.innerHTML;
+      };
+
+      window.addEventListener("pointermove", onMove);
+      window.addEventListener("pointerup", onUp);
+      return;
+    }
+
+    const hit = findResizableColumnBorder(e.target, e.clientX);
+    if (!hit) return;
+
+    e.preventDefault();
+    e.stopPropagation();
+    onSelect();
+
+    const { table, leftColIdx } = hit;
+    const tableRect = table.getBoundingClientRect();
+    if (tableRect.width <= 0) return;
+
+    // Descobre o número de colunas e larguras iniciais reais em %
+    const sampleRow =
+      Array.from(table.rows).find((r) => r.cells.length > leftColIdx + 1) ??
+      table.rows[0];
+    if (!sampleRow) return;
+    const colCount = sampleRow.cells.length;
+    if (leftColIdx + 1 >= colCount) return;
+
+    // Garante <colgroup> com <col> em porcentagem para manter largura consistente em todas as linhas e páginas
+    let colgroup = table.querySelector(":scope > colgroup");
+    const existingCols = colgroup
+      ? Array.from(colgroup.querySelectorAll("col"))
+      : [];
+
+    const initialPcts: number[] = [];
+    if (existingCols.length === colCount) {
+      for (let i = 0; i < colCount; i++) {
+        const w = parseFloat(existingCols[i].style.width);
+        if (Number.isFinite(w) && w > 0) {
+          initialPcts.push(w);
+        } else {
+          const cRect = sampleRow.cells[i].getBoundingClientRect();
+          initialPcts.push((cRect.width / tableRect.width) * 100);
+        }
+      }
+    } else {
+      if (colgroup) colgroup.remove();
+      colgroup = document.createElement("colgroup");
+      for (let i = 0; i < colCount; i++) {
+        const cRect = sampleRow.cells[i].getBoundingClientRect();
+        const pct = (cRect.width / tableRect.width) * 100;
+        initialPcts.push(pct);
+        const col = document.createElement("col");
+        col.style.width = `${pct.toFixed(2)}%`;
+        colgroup.appendChild(col);
+      }
+      table.insertBefore(colgroup, table.firstChild);
+    }
+
+    // Normaliza soma para 100%
+    if (!colgroup) return;
+    const sumPct = initialPcts.reduce((a, b) => a + b, 0) || 100;
+    const normalized = initialPcts.map((p) => (p / sumPct) * 100);
+    const cols = Array.from(colgroup.querySelectorAll("col"));
+    cols.forEach((col, i) => {
+      col.style.width = `${normalized[i].toFixed(2)}%`;
+    });
+
+    // Limpa larguras fixas inline antigas nas células para o <colgroup> mandar 100%
+    table.querySelectorAll("td, th").forEach((c) => {
+      (c as HTMLElement).style.width = "";
+    });
+
+    const startX = e.clientX;
+    const startLeft = normalized[leftColIdx];
+    const startRight = normalized[leftColIdx + 1];
+    const minColPct = 5;
+    const prevBodyCursor = document.body.style.cursor;
+    document.body.style.cursor = "col-resize";
+    table.classList.add("gazette-table-resizing");
+
+    const onMove = (ev: PointerEvent) => {
+      const deltaPct = ((ev.clientX - startX) / tableRect.width) * 100;
+      const clampedDelta = Math.max(
+        minColPct - startLeft,
+        Math.min(startRight - minColPct, deltaPct)
+      );
+      const nextLeft = startLeft + clampedDelta;
+      const nextRight = startRight - clampedDelta;
+      cols[leftColIdx].style.width = `${nextLeft.toFixed(2)}%`;
+      cols[leftColIdx + 1].style.width = `${nextRight.toFixed(2)}%`;
+    };
+
+    const onUp = () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      document.body.style.cursor = prevBodyCursor;
+      table.classList.remove("gazette-table-resizing");
+      if (ref.current) {
+        ref.current.style.cursor = "";
+        const updated = ref.current.innerHTML;
         lastHtmlRef.current = updated;
         onChangeHtml(updated);
-      }}
+      }
+    };
+
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+  };
+
+  const startTextStretchDrag = (e: React.PointerEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    e.stopPropagation();
+    onSelect();
+    const el = ref.current;
+    if (!el) return;
+
+    const startY = e.clientY;
+    const childEls = Array.from(el.children) as HTMLElement[];
+
+    // Snapshot das posições verticais atuais de cada parágrafo/caixa antes de arrastar
+    const childBottoms = childEls.map((child) => {
+      const r = child.getBoundingClientRect();
+      return { el: child, midY: r.top + r.height * 0.45 };
+    });
+
+    let latestMode: "pull-back" | "push-next" = "push-next";
+    let latestPushIndex = -1;
+
+    const prevCursor = document.body.style.cursor;
+    document.body.style.cursor = "ns-resize";
+
+    const clearPushHighlights = () => {
+      childEls.forEach((c) => {
+        c.style.outline = "";
+        c.style.backgroundColor = "";
+      });
+    };
+
+    const handleMove = (ev: PointerEvent) => {
+      const rawDy = ev.clientY - startY;
+
+      if (rawDy < -8 && childEls.length >= 2) {
+        // Arrastando PARA CIMA: empurra os itens abaixo do ponteiro para a próxima coluna/página (sem alterar fonte/entrelinha!)
+        latestMode = "push-next";
+        let firstPushed = -1;
+        for (let i = 1; i < childBottoms.length; i++) {
+          if (childBottoms[i].midY > ev.clientY) {
+            firstPushed = i;
+            break;
+          }
+        }
+        if (firstPushed === -1 && rawDy < -14) {
+          firstPushed = childBottoms.length - 1;
+        }
+        latestPushIndex = firstPushed;
+
+        childEls.forEach((c, idx) => {
+          if (firstPushed !== -1 && idx >= firstPushed) {
+            c.style.outline = "1.5px dashed #2563eb";
+            c.style.backgroundColor = "rgba(37, 99, 235, 0.08)";
+          } else {
+            c.style.outline = "";
+            c.style.backgroundColor = "";
+          }
+        });
+
+        const pushedCount =
+          firstPushed !== -1 ? childEls.length - firstPushed : 0;
+        setStretchingText({
+          mode: "push-next",
+          pushedCount,
+        });
+      } else if (rawDy > 10) {
+        // Arrastando PARA BAIXO: puxa de volta quebras de coluna neste bloco para preencher mais espaço
+        clearPushHighlights();
+        latestMode = "pull-back";
+        latestPushIndex = -1;
+        setStretchingText({
+          mode: "pull-back",
+          pushedCount: 0,
+        });
+      } else {
+        clearPushHighlights();
+        latestPushIndex = -1;
+        setStretchingText(null);
+      }
+    };
+
+    const handleUp = () => {
+      window.removeEventListener("pointermove", handleMove);
+      window.removeEventListener("pointerup", handleUp);
+      document.body.style.cursor = prevCursor;
+      clearPushHighlights();
+      setStretchingText(null);
+
+      if (latestMode === "push-next" && latestPushIndex >= 1 && ref.current) {
+        const liveChildren = Array.from(ref.current.children) as HTMLElement[];
+        liveChildren.forEach((c, idx) => {
+          if (idx === latestPushIndex) {
+            c.style.breakBefore = "column";
+          } else if (idx > latestPushIndex) {
+            c.style.breakBefore = "";
+          }
+        });
+        const updated = ref.current.innerHTML;
+        lastHtmlRef.current = updated;
+        onChangeHtml(updated);
+      } else if (latestMode === "pull-back" && ref.current) {
+        const liveChildren = Array.from(ref.current.children) as HTMLElement[];
+        let changed = false;
+        liveChildren.forEach((c) => {
+          if (c.style.breakBefore) {
+            c.style.breakBefore = "";
+            changed = true;
+          }
+        });
+        if (changed) {
+          const updated = ref.current.innerHTML;
+          lastHtmlRef.current = updated;
+          onChangeHtml(updated);
+        }
+      }
+    };
+
+    window.addEventListener("pointermove", handleMove);
+    window.addEventListener("pointerup", handleUp);
+  };
+
+  return (
+    <div
+      onDragOver={onDragOverBlock}
+      onDrop={onDropOnBlock}
       style={{
         columnSpan: block.spanAllColumns ? "all" : "none",
       }}
-      className={`cursor-text rounded-[2px] outline-none transition print:ring-0 ${
+      className={`group/blk relative ${
         block.spanAllColumns ? "gazette-span-all" : ""
-      } ${
-        isSelected
-          ? "ring-2 ring-primary/50 ring-offset-1"
-          : "hover:bg-blue-50/25 focus:ring-2 focus:ring-primary/50"
-      }`}
-    />
+      } ${isDragging ? "opacity-45" : ""}`}
+    >
+      {dropPosition === "before" && (
+        <div className="pointer-events-none absolute -top-1 left-0 right-0 z-30 h-[3px] rounded-full bg-blue-600 shadow-[0_0_8px_rgba(37,99,235,0.65)] print:hidden" />
+      )}
+      {dropPosition === "after" && (
+        <div className="pointer-events-none absolute -bottom-1 left-0 right-0 z-30 h-[3px] rounded-full bg-blue-600 shadow-[0_0_8px_rgba(37,99,235,0.65)] print:hidden" />
+      )}
+
+      {/* Alças flutuantes no topo do bloco: Mover + Abrir Editor Completo */}
+      <div
+        className={`absolute top-0.5 left-0.5 z-30 flex items-center gap-1 transition print:hidden ${
+          isSelected
+            ? "opacity-100"
+            : "opacity-0 group-hover/blk:opacity-100"
+        }`}
+      >
+        <div
+          draggable
+          onDragStart={(e) => {
+            e.stopPropagation();
+            onDragStartBlock?.(e);
+          }}
+          onDragEnd={onDragEndBlock}
+          onMouseDown={(e) => e.stopPropagation()}
+          title="Arraste para mover este bloco para outra posição"
+          className="inline-flex cursor-grab select-none items-center gap-0.5 rounded-full border border-blue-200 bg-white/95 px-1.5 py-0.5 text-[9.5px] font-semibold text-blue-700 shadow-sm backdrop-blur transition active:cursor-grabbing"
+        >
+          <GripVertical className="h-2.5 w-2.5" />
+          Mover
+        </div>
+        {!isPdfBlock && onOpenSuperEditor && (
+          <button
+            type="button"
+            onMouseDown={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+            }}
+            onClick={(e) => {
+              e.stopPropagation();
+              onSelect();
+              onOpenSuperEditor();
+            }}
+            title="Abrir Super Editor Completo deste bloco"
+            className="inline-flex cursor-pointer select-none items-center gap-0.5 rounded-full border border-indigo-200 bg-indigo-50/95 px-2 py-0.5 text-[9.5px] font-semibold text-indigo-700 shadow-sm backdrop-blur transition hover:bg-indigo-600 hover:text-white"
+          >
+            <Maximize2 className="h-2.5 w-2.5" />
+            Abrir Editor
+          </button>
+        )}
+      </div>
+
+      {/* Barra flutuante de Tabela: aparece automaticamente ao clicar em qualquer célula */}
+      {tableBarPos && isSelected && (
+        <div
+          style={{ top: `${tableBarPos.top}px`, left: `${tableBarPos.left}px` }}
+          onMouseDown={(e) => e.preventDefault()}
+          className="absolute z-30 flex items-center gap-1 rounded-lg border border-zinc-200 bg-white/95 px-1.5 py-0.5 text-[10px] font-semibold text-zinc-700 shadow-md backdrop-blur print:hidden"
+        >
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              runTableMutation("del-row");
+            }}
+            className="inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 text-rose-600 transition hover:bg-rose-50"
+            title="Excluir a linha atual da tabela"
+          >
+            <Trash2 className="h-2.5 w-2.5" />
+            Linha
+          </button>
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              runTableMutation("del-col");
+            }}
+            className="inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 text-rose-600 transition hover:bg-rose-50"
+            title="Excluir a coluna atual da tabela"
+          >
+            <Trash2 className="h-2.5 w-2.5" />
+            Coluna
+          </button>
+          <span className="h-3 w-px bg-zinc-200" />
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              runTableMutation("add-row");
+            }}
+            className="inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 text-blue-700 transition hover:bg-blue-50"
+            title="Inserir nova linha abaixo"
+          >
+            <Plus className="h-2.5 w-2.5" />
+            Linha
+          </button>
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              runTableMutation("add-col");
+            }}
+            className="inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 text-blue-700 transition hover:bg-blue-50"
+            title="Inserir nova coluna à direita"
+          >
+            <Plus className="h-2.5 w-2.5" />
+            Coluna
+          </button>
+          <span className="h-3 w-px bg-zinc-200" />
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              const tbl = activeTableCellRef.current?.closest("table") as HTMLTableElement | null;
+              if (tbl) adjustTableUniformHeight(tbl, -2);
+            }}
+            className="rounded px-1.5 py-0.5 text-zinc-700 transition hover:bg-zinc-100"
+            title="Diminuir altura de todas as linhas da tabela uniformemente"
+          >
+            ↕-
+          </button>
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              const tbl = activeTableCellRef.current?.closest("table") as HTMLTableElement | null;
+              if (tbl) adjustTableUniformHeight(tbl, 2);
+            }}
+            className="rounded px-1.5 py-0.5 text-zinc-700 transition hover:bg-zinc-100"
+            title="Aumentar altura de todas as linhas da tabela uniformemente"
+          >
+            ↕+
+          </button>
+        </div>
+      )}
+
+      <div
+        ref={ref}
+        data-diagramador-block-id={block.id}
+        data-slice-start={sliceStart !== undefined ? String(sliceStart) : undefined}
+        data-slice-end={sliceEnd !== undefined ? String(sliceEnd) : undefined}
+        data-slice-kind={sliceKind}
+        lang="pt-BR"
+        spellCheck={spellCheckEnabled}
+        contentEditable
+        suppressContentEditableWarning
+        onFocus={() => {
+          onSelect();
+          updateActiveTableCellFromSelection();
+        }}
+        onClick={() => {
+          onSelect();
+          updateActiveTableCellFromSelection();
+        }}
+        onKeyUp={updateActiveTableCellFromSelection}
+        onBlur={() => {
+          window.setTimeout(() => {
+            if (document.activeElement !== ref.current) {
+              setTableBarPos(null);
+            }
+          }, 150);
+        }}
+        onPointerMove={handleTablePointerMove}
+        onPointerDown={handleTablePointerDown}
+        onKeyDown={(e) => {
+          const root = ref.current;
+          if (!root) return;
+          if (e.key === "Backspace" || e.key === "Delete") {
+            if (isVisuallyEmpty(root.innerHTML)) {
+              e.preventDefault();
+              onDelete();
+              return;
+            }
+            // Corrige limitação nativa do navegador: permite apagar linha vazia (<p><br></p>)
+            // acima de qualquer <table> ou caixa de secretaria com Delete ou Backspace para o quadro subir!
+            const sel = window.getSelection();
+            if (sel && sel.rangeCount > 0 && sel.isCollapsed) {
+              let blockEl: Node | null = sel.anchorNode;
+              if (blockEl === root) {
+                blockEl =
+                  root.childNodes[
+                    Math.min(sel.anchorOffset, Math.max(0, root.childNodes.length - 1))
+                  ] ?? null;
+              } else {
+                while (blockEl && blockEl.parentNode !== root) {
+                  blockEl = blockEl.parentNode;
+                }
+              }
+              if (
+                blockEl instanceof HTMLElement &&
+                (blockEl.tagName === "P" || blockEl.tagName === "DIV") &&
+                !blockEl.querySelector("img, table") &&
+                (blockEl.textContent ?? "").replace(/\u00a0/g, "").trim().length === 0
+              ) {
+                const nextEl = blockEl.nextElementSibling as HTMLElement | null;
+                const prevEl = blockEl.previousElementSibling as HTMLElement | null;
+                const adjacentTable =
+                  (e.key === "Delete" && nextEl?.tagName === "TABLE") ||
+                  (e.key === "Backspace" && (!prevEl || nextEl?.tagName === "TABLE" || prevEl?.tagName === "TABLE"));
+                if (adjacentTable) {
+                  e.preventDefault();
+                  const focusTarget =
+                    (e.key === "Delete" ? nextEl : prevEl ?? nextEl) ?? null;
+                  blockEl.remove();
+                  if (focusTarget) {
+                    const cellOrEl =
+                      focusTarget.querySelector<HTMLElement>("td, th") ?? focusTarget;
+                    try {
+                      const r = document.createRange();
+                      r.selectNodeContents(cellOrEl);
+                      r.collapse(e.key === "Delete");
+                      sel.removeAllRanges();
+                      sel.addRange(r);
+                    } catch {
+                      // fallback
+                    }
+                  }
+                  const updated = root.innerHTML;
+                  lastHtmlRef.current = updated;
+                  onChangeHtml(updated);
+                  return;
+                }
+              }
+            }
+          }
+        }}
+        onInput={(e) => {
+          const updated = e.currentTarget.innerHTML;
+          lastHtmlRef.current = updated;
+          onChangeHtml(updated);
+        }}
+        onPaste={(e) => {
+          const plain = e.clipboardData?.getData("text/plain") ?? "";
+          if (!plain) return;
+          const lines = plain
+            .replace(/\r\n/g, "\n")
+            .split(/\n+/)
+            .map((l) => l.trim())
+            .filter(Boolean);
+          // Para colagens de múltiplas linhas (ex.: ato copiado do Word/bloco de notas),
+          // insere parágrafos <p> limpos para que o paginador A4 empurre o restante para baixo automaticamente
+          if (lines.length >= 2) {
+            e.preventDefault();
+            const safeHtml = lines
+              .map(
+                (line) =>
+                  `<p>${line
+                    .replace(/&/g, "&amp;")
+                    .replace(/</g, "&lt;")
+                    .replace(/>/g, "&gt;")}</p>`
+              )
+              .join("");
+            document.execCommand("insertHTML", false, safeHtml);
+            if (ref.current) {
+              const updated = ref.current.innerHTML;
+              lastHtmlRef.current = updated;
+              onChangeHtml(updated);
+            }
+          }
+        }}
+        className={`cursor-text rounded-[2px] outline-none transition print:ring-0 ${
+          isHighlighted
+            ? "animate-block-locate bg-amber-50/60"
+            : ""
+        }`}
+      />
+
+      {/* Sinalizador visual de bloco que pode ser unido com o bloco seguinte (1 clique para unir, nunca sai no PDF) */}
+      {canMergeWithNext && onMergeWithNext && (
+        <button
+          type="button"
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={(e) => {
+            e.stopPropagation();
+            onMergeWithNext();
+          }}
+          title="Este bloco está separado do próximo bloco de texto — clique para unir"
+          className="absolute -bottom-2.5 right-1 z-20 inline-flex items-center gap-1 rounded-full border border-amber-300 bg-amber-50/95 px-2 py-0.5 text-[9.5px] font-bold text-amber-800 shadow-sm backdrop-blur transition hover:bg-amber-100 print:hidden"
+        >
+          <Combine className="h-2.5 w-2.5" />
+          Pode unir
+        </button>
+      )}
+
+      {/* Alça inferior (estilo InDesign): arrastar p/ cima empurra excesso para próxima coluna/página; p/ baixo puxa de volta (sem distorcer fonte!) */}
+      <div
+        onPointerDown={startTextStretchDrag}
+        onDoubleClick={(e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          if (ref.current) {
+            let clearedBreak = false;
+            Array.from(ref.current.children).forEach((c) => {
+              const childEl = c as HTMLElement;
+              if (childEl.style.breakBefore) {
+                childEl.style.breakBefore = "";
+                clearedBreak = true;
+              }
+            });
+            if (clearedBreak) {
+              const updated = ref.current.innerHTML;
+              lastHtmlRef.current = updated;
+              onChangeHtml(updated);
+            }
+          }
+          onStretchTextBlock({
+            customLineHeight: undefined,
+            customParaGapPx: undefined,
+          });
+        }}
+        title="Arraste para CIMA para jogar itens para a próxima coluna/página · Para BAIXO (ou duplo clique) para puxar de volta"
+        className={`absolute -bottom-2.5 left-1/2 z-20 flex -translate-x-1/2 cursor-ns-resize select-none items-center gap-1 rounded-full border border-blue-300 bg-white/95 px-2.5 py-0.5 text-[9.5px] font-semibold text-blue-700 shadow-sm backdrop-blur transition hover:bg-blue-50 print:hidden ${
+          isSelected || stretchingText !== null
+            ? "opacity-100"
+            : "opacity-0 group-hover/blk:opacity-100"
+        }`}
+      >
+        <span className="h-0.5 w-3 rounded-full bg-blue-500" />
+        <span>
+          {stretchingText?.mode === "push-next"
+            ? `↑ Jogar ${stretchingText.pushedCount} ${
+                stretchingText.pushedCount === 1 ? "item" : "itens"
+              } p/ próxima →`
+            : stretchingText?.mode === "pull-back"
+            ? "↓ Puxar itens de volta"
+            : "Ajustar fluxo ↕"}
+        </span>
+        <span className="h-0.5 w-3 rounded-full bg-blue-500" />
+      </div>
+    </div>
   );
 }
 
@@ -276,8 +1312,66 @@ interface PaginatedItem {
   sliceStart?: number;
   sliceEnd?: number;
   sliceListTag?: "ol" | "ul";
-  sliceKind?: "children" | "list" | "table";
+  sliceKind?: "children" | "list" | "table" | "para-head" | "para-tail";
   sliceParentChildIndex?: number;
+}
+
+/**
+ * Divide um elemento <p> em um deslocamento de caractere `charOffset` preservando
+ * 100% das tags inline (<strong>, <em>, <u>, <span>) usando Range.cloneContents().
+ */
+function splitParagraphElementAtChar(
+  pEl: Element,
+  charOffset: number
+): { headEl: HTMLElement; tailEl: HTMLElement } | null {
+  const ownerDoc = pEl.ownerDocument;
+  const walker = ownerDoc.createTreeWalker(pEl, NodeFilter.SHOW_TEXT);
+  let node: Node | null;
+  let traversed = 0;
+  let targetNode: Text | null = null;
+  let localOffset = 0;
+
+  while ((node = walker.nextNode())) {
+    const t = node as Text;
+    const len = (t.nodeValue ?? "").length;
+    if (traversed + len >= charOffset) {
+      targetNode = t;
+      localOffset = Math.max(0, charOffset - traversed);
+      break;
+    }
+    traversed += len;
+  }
+
+  if (!targetNode) return null;
+
+  const headRange = ownerDoc.createRange();
+  headRange.setStart(pEl, 0);
+  headRange.setEnd(targetNode, localOffset);
+
+  const tailRange = ownerDoc.createRange();
+  tailRange.setStart(targetNode, localOffset);
+  tailRange.setEnd(pEl, pEl.childNodes.length);
+
+  const headEl = ownerDoc.createElement("p");
+  const tailEl = ownerDoc.createElement("p");
+  Array.from(pEl.attributes).forEach((attr) => {
+    headEl.setAttribute(attr.name, attr.value);
+    tailEl.setAttribute(attr.name, attr.value);
+  });
+
+  headEl.appendChild(headRange.cloneContents());
+  tailEl.appendChild(tailRange.cloneContents());
+
+  // Remove espaços soltos nas pontas do corte
+  if (headEl.lastChild?.nodeType === Node.TEXT_NODE && headEl.lastChild.nodeValue) {
+    headEl.lastChild.nodeValue = headEl.lastChild.nodeValue.replace(/\s+$/, "");
+  }
+  if (tailEl.firstChild?.nodeType === Node.TEXT_NODE && tailEl.firstChild.nodeValue) {
+    tailEl.firstChild.nodeValue = tailEl.firstChild.nodeValue.replace(/^\s+/, "");
+  }
+
+  headEl.setAttribute("data-para-continued", "true");
+  return { headEl, tailEl };
 }
 
 function spliceBlockHtmlSlice(
@@ -286,7 +1380,7 @@ function spliceBlockHtmlSlice(
   sliceEnd: number,
   nextSliceHtml: string,
   sliceListTag?: "ol" | "ul",
-  sliceKind?: "children" | "list" | "table",
+  sliceKind?: "children" | "list" | "table" | "para-head" | "para-tail",
   sliceParentChildIndex?: number
 ): string {
   if (typeof window === "undefined") return fullHtml;
@@ -296,6 +1390,41 @@ function spliceBlockHtmlSlice(
   if (!root) return nextSliceHtml;
 
   const targetIdx = sliceParentChildIndex ?? 0;
+
+  if (
+    (sliceKind === "para-head" || sliceKind === "para-tail") &&
+    root.children[targetIdx] &&
+    root.children[targetIdx].tagName === "P"
+  ) {
+    const origP = root.children[targetIdx];
+    const splitAt = sliceKind === "para-head" ? sliceEnd : sliceStart;
+    const parts = splitParagraphElementAtChar(origP, splitAt);
+    const editedDoc = parser.parseFromString(`<div>${nextSliceHtml}</div>`, "text/html");
+    const editedP = editedDoc.body.firstElementChild?.querySelector("p");
+    const editedInner = editedP
+      ? editedP.innerHTML.trim()
+      : (editedDoc.body.firstElementChild?.innerHTML ?? "").trim();
+
+    if (parts) {
+      const mergedP = parsed.createElement("p");
+      Array.from(origP.attributes).forEach((attr) => {
+        if (attr.name !== "data-para-continued") {
+          mergedP.setAttribute(attr.name, attr.value);
+        }
+      });
+      if (sliceKind === "para-head") {
+        const tailInner = parts.tailEl.innerHTML.trim();
+        mergedP.innerHTML = [editedInner, tailInner].filter(Boolean).join(" ");
+      } else {
+        const headInner = parts.headEl.innerHTML.trim();
+        mergedP.innerHTML = [headInner, editedInner].filter(Boolean).join(" ");
+      }
+      const children = Array.from(root.children);
+      const before = children.slice(0, targetIdx).map((el) => el.outerHTML).join("\n");
+      const after = children.slice(targetIdx + 1).map((el) => el.outerHTML).join("\n");
+      return [before, mergedP.outerHTML, after].filter(Boolean).join("\n");
+    }
+  }
 
   if (
     (sliceKind === "table") &&
@@ -325,6 +1454,12 @@ function spliceBlockHtmlSlice(
     Array.from(tblEl.attributes).forEach((attr) =>
       rebuilt.setAttribute(attr.name, attr.value)
     );
+    const activeColgroup =
+      editedTbl.querySelector(":scope > colgroup") ??
+      tblEl.querySelector(":scope > colgroup");
+    if (activeColgroup) {
+      rebuilt.appendChild(activeColgroup.cloneNode(true));
+    }
     const finalThead = editedTheadRow ?? theadRow;
     if (finalThead) {
       const th = parsed.createElement("thead");
@@ -547,7 +1682,7 @@ function RunningHeader({
   const headerCrestPx = settings.runningHeaderCrestPx ?? 20;
 
   return (
-    <div style={{ fontFamily: fontStack }} className="mb-3 select-none">
+    <div style={{ fontFamily: fontStack }} className="mb-2 select-none">
       <div className="h-[2.5px] w-full bg-black" />
       <div
         style={{ fontSize: `${headerFontSize}pt` }}
@@ -588,7 +1723,7 @@ function RunningFooter({
   fontStack: string;
 }) {
   return (
-    <div style={{ fontFamily: fontStack }} className="mt-auto pt-3 select-none">
+    <div style={{ fontFamily: fontStack }} className="mt-auto pt-2 select-none">
       <div className="h-[2px] w-full bg-black" />
       <div className="flex items-center justify-between pt-1 text-[8pt] text-black">
         <span className="w-10 font-bold">{typeof pageNumber === "number" && pageNumber % 2 === 0 ? pageNumber : ""}</span>
@@ -642,9 +1777,19 @@ function parseExecutiveRoles(text: string): ExecRoleEntry[] {
   return entries;
 }
 
-function renderExecutiveEntries(entries: ExecRoleEntry[]) {
+function renderExecutiveEntries(
+  entries: ExecRoleEntry[],
+  density: 0 | 1 | 2 = 0
+) {
+  const entryClass =
+    density === 2
+      ? "mb-0.5 leading-[1.08]"
+      : density === 1
+      ? "mb-1 leading-[1.12]"
+      : "mb-1.5 leading-[1.16]";
+
   return entries.map((entry, idx) => (
-    <div key={idx} className="mb-1.5 leading-[1.16]">
+    <div key={idx} className={entryClass}>
       <div className="font-bold text-black">{entry.roleLines.join(" ")}</div>
       {entry.nameLines.map((nLine, nIdx) => (
         <div key={nIdx} className="font-normal text-black/90">
@@ -653,6 +1798,300 @@ function renderExecutiveEntries(entries: ExecRoleEntry[]) {
       ))}
     </div>
   ));
+}
+
+function ExpedienteColumns({
+  expediente,
+  bodySizePt,
+  fontStack,
+  layoutDepsKey,
+  onUpdateExpediente,
+}: {
+  expediente: ExpedienteData;
+  bodySizePt: number;
+  fontStack: string;
+  layoutDepsKey: string;
+  onUpdateExpediente: (patch: Partial<ExpedienteData>) => void;
+}) {
+  const gridRef = useRef<HTMLDivElement | null>(null);
+  const leftColRef = useRef<HTMLDivElement | null>(null);
+  const rightStaticRef = useRef<HTMLDivElement | null>(null);
+
+  const execEntries = useMemo(
+    () => parseExecutiveRoles(expediente.executivo),
+    [expediente.executivo]
+  );
+
+  const [layout, setLayout] = useState<{ splitAt: number; density: 0 | 1 | 2 }>(() => ({
+    splitAt: Math.min(20, execEntries.length),
+    density: 0,
+  }));
+
+  useLayoutEffect(() => {
+    const gridEl = gridRef.current;
+    const leftColEl = leftColRef.current;
+    const rightStaticEl = rightStaticRef.current;
+    if (!gridEl || !leftColEl || !rightStaticEl) return;
+
+    const recalculate = () => {
+      const availableHeight = gridEl.clientHeight;
+      const colWidth = leftColEl.clientWidth;
+      if (availableHeight <= 0 || colWidth <= 0) return;
+
+      const safeHeight = Math.max(100, availableHeight - 8);
+      const total = execEntries.length;
+
+      const probe = document.createElement("div");
+      probe.style.position = "absolute";
+      probe.style.top = "0";
+      probe.style.left = "0";
+      probe.style.visibility = "hidden";
+      probe.style.pointerEvents = "none";
+      probe.style.width = `${colWidth}px`;
+      probe.style.fontFamily = fontStack;
+      probe.style.fontSize = `${bodySizePt}pt`;
+      probe.style.textAlign = "center";
+      gridEl.appendChild(probe);
+
+      const measureOuterHeight = (el: HTMLElement): number => {
+        const style = window.getComputedStyle(el);
+        const mt = parseFloat(style.marginTop) || 0;
+        const mb = parseFloat(style.marginBottom) || 0;
+        return el.offsetHeight + mt + mb;
+      };
+
+      const baseRightStaticH = rightStaticEl.offsetHeight;
+      let chosen: { splitAt: number; density: 0 | 1 | 2 } | null = null;
+      let fallbackSplitAt = Math.min(total, 1);
+
+      for (const density of [0, 1, 2] as const) {
+        probe.textContent = "";
+
+        const headingMbClass =
+          density === 2 ? "mb-1" : density === 1 ? "mb-1.5" : "mb-2";
+        const entryClass =
+          density === 2
+            ? "mb-0.5 leading-[1.08]"
+            : density === 1
+            ? "mb-1 leading-[1.12]"
+            : "mb-1.5 leading-[1.16]";
+        const rightExecGapPx = density === 2 ? 6 : density === 1 ? 8 : 10;
+
+        const headingEl = document.createElement("h2");
+        headingEl.className = `${headingMbClass} text-[8.5pt] font-extrabold uppercase tracking-wide text-black`;
+        headingEl.textContent = "PODER EXECUTIVO MUNICIPAL";
+        probe.appendChild(headingEl);
+        const headingH = measureOuterHeight(headingEl);
+
+        const entryHeights: number[] = [];
+        for (const entry of execEntries) {
+          const itemEl = document.createElement("div");
+          itemEl.className = entryClass;
+          const roleEl = document.createElement("div");
+          roleEl.className = "font-bold text-black";
+          roleEl.textContent = entry.roleLines.join(" ");
+          itemEl.appendChild(roleEl);
+          for (const nLine of entry.nameLines) {
+            const nameEl = document.createElement("div");
+            nameEl.className = "font-normal text-black/90";
+            nameEl.textContent = nLine;
+            itemEl.appendChild(nameEl);
+          }
+          probe.appendChild(itemEl);
+          entryHeights.push(measureOuterHeight(itemEl));
+        }
+
+        const prefix: number[] = [0];
+        for (let i = 0; i < total; i++) {
+          prefix.push(prefix[i] + entryHeights[i]);
+        }
+        const totalExecH = prefix[total];
+
+        const estimatedRightStaticH = Math.max(60, baseRightStaticH - density * 4);
+
+        let maxLeft = 0;
+        for (let k = 0; k <= total; k++) {
+          if (headingH + prefix[k] <= safeHeight) {
+            maxLeft = k;
+          } else {
+            break;
+          }
+        }
+        if (density === 2) {
+          fallbackSplitAt = Math.max(1, maxLeft);
+        }
+
+        // Escolhe o melhor ponto de divisão onde AMBAS as colunas cabem sem corte e ficam visualmente equilibradas
+        let bestK = -1;
+        let bestScore = Infinity;
+
+        for (let k = 0; k <= maxLeft; k++) {
+          const leftH = headingH + prefix[k];
+          const rightExecH = totalExecH - prefix[k];
+          const rightH =
+            rightExecH + (k < total ? rightExecGapPx : 0) + estimatedRightStaticH;
+
+          if (rightH <= safeHeight) {
+            // Prefere coluna esquerda igual ou levemente mais cheia que a direita (padrão editorial)
+            const diff = Math.abs(leftH - rightH);
+            const penalty = leftH < rightH ? 18 : 0;
+            const score = diff + penalty;
+            if (score < bestScore) {
+              bestScore = score;
+              bestK = k;
+            }
+          }
+        }
+
+        if (bestK !== -1) {
+          chosen = { splitAt: bestK, density };
+          break;
+        }
+      }
+
+      if (probe.parentNode === gridEl) {
+        gridEl.removeChild(probe);
+      }
+
+      const next = chosen ?? { splitAt: fallbackSplitAt, density: 2 as const };
+      setLayout((prev) =>
+        prev.splitAt === next.splitAt && prev.density === next.density ? prev : next
+      );
+    };
+
+    recalculate();
+
+    let observer: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== "undefined") {
+      observer = new ResizeObserver(() => recalculate());
+      observer.observe(gridEl);
+    }
+
+    return () => {
+      observer?.disconnect();
+    };
+  }, [
+    execEntries,
+    expediente.legislativo,
+    expediente.expediente,
+    expediente.ouvidoria,
+    bodySizePt,
+    fontStack,
+    layoutDepsKey,
+  ]);
+
+  const splitAt = Math.min(layout.splitAt, execEntries.length);
+  const leftExec = execEntries.slice(0, splitAt);
+  const rightExec = execEntries.slice(splitAt);
+
+  const leadingClass =
+    layout.density === 2
+      ? "leading-[1.08]"
+      : layout.density === 1
+      ? "leading-[1.12]"
+      : "leading-[1.16]";
+  const headingMbClass =
+    layout.density === 2 ? "mb-1" : layout.density === 1 ? "mb-1.5" : "mb-2";
+  const sectionMbClass =
+    layout.density === 2 ? "mb-1.5" : layout.density === 1 ? "mb-2" : "mb-2.5";
+
+  return (
+    <div
+      ref={gridRef}
+      className={`relative grid min-h-0 flex-1 grid-cols-2 gap-x-8 overflow-hidden text-center ${leadingClass}`}
+      style={{ fontSize: `${bodySizePt}pt` }}
+    >
+      {/* Coluna Esquerda: Poder Executivo Municipal */}
+      <div ref={leftColRef} className="flex min-h-0 flex-col">
+        <h2
+          className={`${headingMbClass} text-[8.5pt] font-extrabold uppercase tracking-wide text-black`}
+        >
+          PODER EXECUTIVO MUNICIPAL
+        </h2>
+        <div>{renderExecutiveEntries(leftExec, layout.density)}</div>
+      </div>
+
+      {/* Coluna Direita: Continuação do Executivo + Legislativo + Expediente (cinza) + Ouvidoria */}
+      <div className="flex min-h-0 flex-col">
+        {rightExec.length > 0 && (
+          <div className={sectionMbClass}>
+            {renderExecutiveEntries(rightExec, layout.density)}
+          </div>
+        )}
+
+        <div ref={rightStaticRef}>
+          {/* Poder Legislativo Municipal */}
+          <div className={sectionMbClass}>
+            <h2 className="mb-1 text-[8.5pt] font-extrabold uppercase tracking-wide text-black">
+              PODER LEGISLATIVO MUNICIPAL
+            </h2>
+            <div
+              key={`exp-leg-${expediente.legislativo.length}`}
+              contentEditable
+              suppressContentEditableWarning
+              onBlur={(e) =>
+                onUpdateExpediente({
+                  legislativo: e.currentTarget.innerText.trim(),
+                })
+              }
+              className="cursor-text rounded p-0.5 text-black/95 outline-none transition hover:bg-blue-50/40 focus:bg-blue-50/50 focus:ring-1 focus:ring-primary/50 print:hover:bg-transparent"
+              title="Clique para editar o Poder Legislativo diretamente"
+            >
+              {renderFormattedExpedienteLines(expediente.legislativo, "colon")}
+            </div>
+          </div>
+
+          {/* Caixa cinza clara do Expediente (fiel ao 1550.pdf) */}
+          <div
+            className={`${sectionMbClass} bg-zinc-100 px-3 py-2`}
+            style={{
+              WebkitPrintColorAdjust: "exact",
+              printColorAdjust: "exact",
+            }}
+          >
+            <h2 className="mb-1 text-[8.5pt] font-extrabold uppercase tracking-wide text-black">
+              EXPEDIENTE
+            </h2>
+            <div
+              key={`exp-main-${expediente.expediente.length}`}
+              contentEditable
+              suppressContentEditableWarning
+              onBlur={(e) =>
+                onUpdateExpediente({
+                  expediente: e.currentTarget.innerText.trim(),
+                })
+              }
+              className="cursor-text rounded p-0.5 text-black/95 outline-none transition hover:bg-white/60 focus:bg-white/80 focus:ring-1 focus:ring-primary/50 print:hover:bg-transparent"
+              title="Clique para editar o Expediente diretamente"
+            >
+              {renderFormattedExpedienteLines(expediente.expediente, "expediente")}
+            </div>
+          </div>
+
+          {/* Ouvidoria */}
+          <div>
+            <h2 className="mb-1 text-[8.5pt] font-extrabold uppercase tracking-wide text-black">
+              OUVIDORIA
+            </h2>
+            <div
+              key={`exp-ouv-${expediente.ouvidoria.length}`}
+              contentEditable
+              suppressContentEditableWarning
+              onBlur={(e) =>
+                onUpdateExpediente({
+                  ouvidoria: e.currentTarget.innerText.trim(),
+                })
+              }
+              className="cursor-text rounded p-0.5 text-black/95 outline-none transition hover:bg-blue-50/40 focus:bg-blue-50/50 focus:ring-1 focus:ring-primary/50 print:hover:bg-transparent"
+              title="Clique para editar a Ouvidoria diretamente"
+            >
+              {renderFormattedExpedienteLines(expediente.ouvidoria, "ouvidoria")}
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
 }
 
 function renderFormattedExpedienteLines(
@@ -731,14 +2170,69 @@ export function A4Preview({
   doc,
   zoom,
   viewMode = "single",
+  spellCheckEnabled = true,
+  highlightedBlockId = null,
   selectedBlockId,
   onSelectBlock,
   onUpdateBlock,
   onDeleteBlock,
+  onMergeBlockWithNext,
+  onOpenSuperEditor,
+  onInsertCalhauAfter,
+  mergeableBlockIds,
+  onReorderBlock,
   onUpdateMetadata,
   onUpdateExpediente,
   onPageCountChange,
+  onBlockPagesChange,
 }: A4PreviewProps) {
+  const [draggingBlockId, setDraggingBlockId] = useState<string | null>(null);
+  const [dropTarget, setDropTarget] = useState<{
+    blockId: string;
+    position: "before" | "after";
+  } | null>(null);
+
+  const handleDragStartForBlock = (blockId: string, e: React.DragEvent) => {
+    e.dataTransfer.effectAllowed = "move";
+    e.dataTransfer.setData("text/plain", blockId);
+    setDraggingBlockId(blockId);
+  };
+
+  const handleDragOverForBlock = (blockId: string, e: React.DragEvent) => {
+    if (!draggingBlockId || draggingBlockId === blockId) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = "move";
+    const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
+    const pos: "before" | "after" =
+      e.clientY < rect.top + rect.height / 2 ? "before" : "after";
+    setDropTarget((prev) =>
+      prev && prev.blockId === blockId && prev.position === pos
+        ? prev
+        : { blockId, position: pos }
+    );
+  };
+
+  const handleDropForBlock = (blockId: string, e: React.DragEvent) => {
+    e.preventDefault();
+    const sourceId = draggingBlockId || e.dataTransfer.getData("text/plain");
+    if (sourceId && sourceId !== blockId && onReorderBlock) {
+      const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
+      const pos: "before" | "after" =
+        dropTarget && dropTarget.blockId === blockId
+          ? dropTarget.position
+          : e.clientY < rect.top + rect.height / 2
+          ? "before"
+          : "after";
+      onReorderBlock(sourceId, blockId, pos);
+    }
+    setDraggingBlockId(null);
+    setDropTarget(null);
+  };
+
+  const handleDragEndForBlock = () => {
+    setDraggingBlockId(null);
+    setDropTarget(null);
+  };
   const { metadata, settings, expediente, blocks } = doc;
   const fontStack = getFontStack(settings.fontFamily);
   const editionLine = metadata.editionType.trim()
@@ -751,8 +2245,10 @@ export function A4Preview({
   const marginV = settings.marginVerticalMm ?? settings.marginMm;
   const marginH = settings.marginHorizontalMm ?? settings.marginMm;
   const innerWidthMm = Math.max(120, 210 - marginH * 2);
-  // Altura útil exata da folha A4 descontando margens + cabeçalho + rodapé
-  const usableHeightMm = Math.max(175, 297 - marginV * 2 - 26);
+  // Altura útil exata da folha A4 descontando margens + cabeçalho real + rodapé real (sem desperdiçar espaço no rodapé)
+  const headerCrestMm = Math.max(5, Math.ceil((settings.runningHeaderCrestPx ?? 20) * 0.265));
+  const headerFooterReserveMm = Math.round(headerCrestMm + 12);
+  const usableHeightMm = Math.max(175, 297 - marginV * 2 - headerFooterReserveMm);
   // Em 2 ou 3 colunas, limita cada imagem de PDF com folga para caber sempre 2 por coluna (= 4 por página em 2 colunas)
   const pdfMaxHeightMm =
     settings.columns === 1
@@ -767,6 +2263,11 @@ export function A4Preview({
   // Paginador real por altura A4: enche Coluna 1 -> pula para Coluna 2 (e 3) -> flui parágrafos entre páginas sem deixar buracos
   useEffect(() => {
     let cancelled = false;
+    // Se o usuário está digitando dentro da folha A4, espera 1.5s de pausa antes de repaginar para digitação 100% fluida
+    const isTypingInA4 =
+      typeof document !== "undefined" &&
+      Boolean(document.activeElement?.closest(".gazette-content"));
+    const delayMs = isTypingInA4 ? 1500 : 220;
 
     const timer = window.setTimeout(() => {
       void (async () => {
@@ -917,6 +2418,10 @@ export function A4Preview({
                   Array.from(tblEl.attributes).forEach((attr) =>
                     probeTbl.setAttribute(attr.name, attr.value)
                   );
+                  const origColgroup = tblEl.querySelector(":scope > colgroup");
+                  if (origColgroup) {
+                    probeTbl.appendChild(origColgroup.cloneNode(true));
+                  }
                   if (theadRow) {
                     const th = document.createElement("thead");
                     th.appendChild(theadRow.cloneNode(true));
@@ -947,12 +2452,20 @@ export function A4Preview({
                     fitRows = 1;
                   }
 
+                  // Evita deixar apenas 1 linha órfã (ex.: linha "TOTAIS") sozinha no topo da página seguinte
+                  if (bodyRows.length >= 3 && fitRows === bodyRows.length - 1) {
+                    fitRows = bodyRows.length - 2;
+                  }
+
                   if (fitRows >= 1 && fitRows < bodyRows.length) {
                     const buildTableSlice = (from: number, to: number): string => {
                       const t = document.createElement("table");
                       Array.from(tblEl.attributes).forEach((attr) =>
                         t.setAttribute(attr.name, attr.value)
                       );
+                      if (origColgroup) {
+                        t.appendChild(origColgroup.cloneNode(true));
+                      }
                       if (theadRow) {
                         const th = document.createElement("thead");
                         th.appendChild(theadRow.cloneNode(true));
@@ -1093,8 +2606,8 @@ export function A4Preview({
                 }
               }
 
-              // Caso B: bloco com múltiplos elementos (<p>, <ul>, <ol>, etc.) -> flui continuamente entre quantas páginas forem necessárias!
-              if (childEls.length >= 2) {
+              // Caso B: bloco com 1 ou mais elementos (<p>, <ul>, <ol>, etc.) -> flui linha a linha até o final exato da coluna!
+              if (childEls.length >= 1) {
                 const probeWrapper = document.createElement("div");
                 measurer.appendChild(probeWrapper);
 
@@ -1125,7 +2638,7 @@ export function A4Preview({
                     overflowEl.tagName === "OL" ||
                     overflowEl.tagName === "UL");
 
-                if (isOverflowSliceable) {
+                if (childEls.length >= 2 && isOverflowSliceable) {
                   if (fitCount > 0) {
                     const part1Html = childEls
                       .slice(0, fitCount)
@@ -1170,6 +2683,140 @@ export function A4Preview({
 
                   queue.unshift(...toUnshift);
                   continue;
+                }
+
+                // Caso B2: o elemento que causou overflow é um parágrafo longo (<p>) e ainda há espaço útil no fim da página ->
+                // divide o parágrafo por palavras entre esta página e a próxima (igual ao Word / InDesign, sem deixar buraco!)
+                if (
+                  overflowEl &&
+                  overflowEl.tagName === "P" &&
+                  !overflowEl.querySelector("img, table") &&
+                  !(overflowEl as HTMLElement).style?.breakBefore
+                ) {
+                  const fullParaText = overflowEl.textContent ?? "";
+                  // Fatia parágrafos a partir de ~70 caracteres (2+ linhas) para fechar as duas colunas rentes ao rodapé!
+                  if (fullParaText.trim().length >= 70) {
+                    const spaceOffsets: number[] = [];
+                    const spRe = /\s+/g;
+                    let m: RegExpExecArray | null;
+                    while ((m = spRe.exec(fullParaText)) !== null) {
+                      if (m.index > 18 && m.index < fullParaText.length - 18) {
+                        spaceOffsets.push(m.index);
+                      }
+                    }
+
+                    if (spaceOffsets.length >= 2) {
+                      const testWrapper = document.createElement("div");
+                      if (fitCount > 0) {
+                        for (let k = 0; k < fitCount; k++) {
+                          testWrapper.appendChild(childEls[k].cloneNode(true));
+                        }
+                      }
+                      measurer.appendChild(testWrapper);
+
+                      // Busca binária pelo maior prefixo de palavras que cabe sem estourar a página
+                      let lo = 0;
+                      let hi = spaceOffsets.length - 1;
+                      let bestIdx = -1;
+
+                      while (lo <= hi) {
+                        const mid = (lo + hi) >> 1;
+                        const splitPos = spaceOffsets[mid];
+                        const parts = splitParagraphElementAtChar(overflowEl, splitPos);
+                        if (!parts) break;
+                        const probeP = parts.headEl.cloneNode(true) as HTMLElement;
+                        testWrapper.appendChild(probeP);
+                        const over = hasOverflow();
+                        testWrapper.removeChild(probeP);
+
+                        if (!over) {
+                          bestIdx = mid;
+                          lo = mid + 1;
+                        } else {
+                          hi = mid - 1;
+                        }
+                      }
+
+                      if (testWrapper.parentNode === measurer) {
+                        measurer.removeChild(testWrapper);
+                      }
+
+                      // Garante ao menos ~22 chars antes e ~22 chars depois (fecha linha a linha até o fim da coluna!)
+                      if (bestIdx >= 0) {
+                        const chosenOffset = spaceOffsets[bestIdx];
+                        if (
+                          chosenOffset >= 22 &&
+                          fullParaText.length - chosenOffset >= 22
+                        ) {
+                          const finalParts = splitParagraphElementAtChar(
+                            overflowEl,
+                            chosenOffset
+                          );
+                          if (finalParts) {
+                            if (fitCount > 0) {
+                              const part1Html = childEls
+                                .slice(0, fitCount)
+                                .map((el) => el.outerHTML)
+                                .join("\n");
+                              currentPage.push({
+                                block,
+                                sliceKey: `${block.id}-s${baseOffset}-${baseOffset + fitCount}`,
+                                sliceHtml: part1Html,
+                                sliceKind: "children",
+                                sliceStart: baseOffset,
+                                sliceEnd: baseOffset + fitCount,
+                              });
+                            }
+
+                            const paraChildIdx = baseOffset + fitCount;
+                            currentPage.push({
+                              block,
+                              sliceKey: `${block.id}-ph${paraChildIdx}-${chosenOffset}`,
+                              sliceHtml: finalParts.headEl.outerHTML,
+                              sliceKind: "para-head",
+                              sliceStart: 0,
+                              sliceEnd: chosenOffset,
+                              sliceParentChildIndex: paraChildIdx,
+                            });
+
+                            pages.push(currentPage);
+                            currentPage = [];
+                            measurer.textContent = "";
+
+                            const nextItems: PaginatedItem[] = [
+                              {
+                                block,
+                                sliceKey: `${block.id}-pt${paraChildIdx}-${chosenOffset}`,
+                                sliceHtml: finalParts.tailEl.outerHTML,
+                                sliceKind: "para-tail",
+                                sliceStart: chosenOffset,
+                                sliceEnd: fullParaText.length,
+                                sliceParentChildIndex: paraChildIdx,
+                              },
+                            ];
+
+                            if (fitCount + 1 < childEls.length) {
+                              const restHtml = childEls
+                                .slice(fitCount + 1)
+                                .map((el) => el.outerHTML)
+                                .join("\n");
+                              nextItems.push({
+                                block,
+                                sliceKey: `${block.id}-s${baseOffset + fitCount + 1}-${baseOffset + childEls.length}`,
+                                sliceHtml: restHtml,
+                                sliceKind: "children",
+                                sliceStart: baseOffset + fitCount + 1,
+                                sliceEnd: baseOffset + childEls.length,
+                              });
+                            }
+
+                            queue.unshift(...nextItems);
+                            continue;
+                          }
+                        }
+                      }
+                    }
+                  }
                 }
 
                 // Se coube ao menos 1 elemento, preenche esta página e continua o restante na próxima
@@ -1250,26 +2897,62 @@ export function A4Preview({
 
         if (!cancelled) {
           const nonEmptyPages = pages.filter((pg) => pg.some(itemHasVisibleContent));
-          const finalPages =
+          const finalPages: PaginatedItem[][] =
             nonEmptyPages.length > 0
               ? nonEmptyPages
               : [blocks.map((block) => ({ block, sliceKey: block.id }))];
+          const vp = document.querySelector<HTMLElement>(".diagramador-canvas-viewport");
+          const prevScrollTop = vp?.scrollTop ?? 0;
+          const prevScrollLeft = vp?.scrollLeft ?? 0;
+
           setPaginatedPages(finalPages);
+
+          if (vp) {
+            window.requestAnimationFrame(() => {
+              vp.scrollTop = prevScrollTop;
+              vp.scrollLeft = prevScrollLeft;
+            });
+          }
           const total =
             (settings.includeCover ? 1 : 0) +
             (settings.includeExpediente ? 1 : 0) +
             finalPages.length +
             (settings.includeBackCover ? 1 : 0);
           onPageCountChange?.(total);
+
+          if (onBlockPagesChange) {
+            const startPg =
+              1 + (settings.includeCover ? 1 : 0) + (settings.includeExpediente ? 1 : 0);
+            const sliceMap: Record<string, BlockPageSliceInfo[]> = {};
+            finalPages.forEach((pgItems, pgIdx) => {
+              const pageNum = startPg + pgIdx;
+              for (const it of pgItems) {
+                const rawHtml =
+                  it.block.type === "act-content"
+                    ? it.sliceHtml ?? it.block.html
+                    : [it.block.title, it.block.subtitle].filter(Boolean).join(" ");
+                const plain = rawHtml
+                  .replace(/<[^>]+>/g, " ")
+                  .replace(/&nbsp;/gi, " ")
+                  .replace(/\s+/g, " ")
+                  .trim();
+                if (!sliceMap[it.block.id]) {
+                  sliceMap[it.block.id] = [];
+                }
+                sliceMap[it.block.id].push({ page: pageNum, text: plain });
+              }
+            });
+            onBlockPagesChange(sliceMap);
+          }
         }
       })();
-    }, 180);
+    }, delayMs);
 
     return () => {
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [blocks, settings, onPageCountChange]);
+  }, [blocks, settings, onPageCountChange, onBlockPagesChange]);
 
   const boxFontStack =
     settings.boxFontFamily && settings.boxFontFamily !== "inherit"
@@ -1349,6 +3032,7 @@ export function A4Preview({
       {/* PÁGINA 1: CAPA PADRÃO (fiel ao 1550.pdf) */}
       {settings.includeCover && (
         <section
+          data-page-number={1}
           className="gazette-sheet relative flex h-[297mm] w-[210mm] shrink-0 flex-col overflow-hidden rounded-sm shadow-[0_12px_40px_rgba(15,23,42,0.16)] print:shadow-none"
           style={{
             backgroundColor: settings.coverColor,
@@ -1491,7 +3175,8 @@ export function A4Preview({
       {/* PÁGINA 2: EXPEDIENTE (opcional, fiel ao 1550.pdf) */}
       {settings.includeExpediente && (
         <section
-          className="gazette-sheet relative flex h-[297mm] w-[210mm] shrink-0 flex-col bg-white text-black shadow-[0_12px_40px_rgba(15,23,42,0.16)] print:shadow-none"
+          data-page-number={settings.includeCover ? 2 : 1}
+          className="gazette-sheet relative flex h-[297mm] w-[210mm] shrink-0 flex-col overflow-hidden bg-white text-black shadow-[0_12px_40px_rgba(15,23,42,0.16)] print:shadow-none"
           style={{
             padding: `${settings.marginVerticalMm ?? settings.marginMm}mm ${settings.marginHorizontalMm ?? settings.marginMm}mm`,
             fontFamily: fontStack,
@@ -1535,107 +3220,14 @@ export function A4Preview({
             </span>
           </div>
 
-          {/* Grade fixa em 2 colunas (idêntica ao 1550.pdf — nunca deixa coluna vazia nem corta Expediente/Ouvidoria) */}
-          {(() => {
-            const execEntries = parseExecutiveRoles(expediente.executivo);
-            // Coluna esquerda comporta ~23 cargos (Prefeito até Assistência Social); o restante vai para o topo da direita
-            const splitAt = execEntries.length > 23 ? 23 : execEntries.length;
-            const leftExec = execEntries.slice(0, splitAt);
-            const rightExec = execEntries.slice(splitAt);
-
-            return (
-              <div
-                className="grid flex-1 grid-cols-2 gap-x-8 overflow-hidden text-center leading-[1.16]"
-                style={{ fontSize: `${settings.expedienteBodySizePt ?? 7.6}pt` }}
-              >
-                {/* Coluna Esquerda: Poder Executivo Municipal */}
-                <div className="flex flex-col">
-                  <h2 className="mb-2 text-[8.5pt] font-extrabold uppercase tracking-wide text-black">
-                    PODER EXECUTIVO MUNICIPAL
-                  </h2>
-                  <div>{renderExecutiveEntries(leftExec)}</div>
-                </div>
-
-                {/* Coluna Direita: Continuação do Executivo + Legislativo + Expediente (cinza) + Ouvidoria */}
-                <div className="flex flex-col justify-between">
-                  <div>
-                    {rightExec.length > 0 && (
-                      <div className="mb-2.5">{renderExecutiveEntries(rightExec)}</div>
-                    )}
-
-                    {/* Poder Legislativo Municipal */}
-                    <div className="mb-2.5">
-                      <h2 className="mb-1 text-[8.5pt] font-extrabold uppercase tracking-wide text-black">
-                        PODER LEGISLATIVO MUNICIPAL
-                      </h2>
-                      <div
-                        key={`exp-leg-${expediente.legislativo.length}`}
-                        contentEditable
-                        suppressContentEditableWarning
-                        onBlur={(e) =>
-                          onUpdateExpediente({
-                            legislativo: e.currentTarget.innerText.trim(),
-                          })
-                        }
-                        className="cursor-text rounded p-0.5 text-black/95 outline-none transition hover:bg-blue-50/40 focus:bg-blue-50/50 focus:ring-1 focus:ring-primary/50 print:hover:bg-transparent"
-                        title="Clique para editar o Poder Legislativo diretamente"
-                      >
-                        {renderFormattedExpedienteLines(expediente.legislativo, "colon")}
-                      </div>
-                    </div>
-
-                    {/* Caixa cinza clara do Expediente (fiel ao 1550.pdf) */}
-                    <div
-                      className="mb-2.5 bg-zinc-100 px-3 py-2"
-                      style={{
-                        WebkitPrintColorAdjust: "exact",
-                        printColorAdjust: "exact",
-                      }}
-                    >
-                      <h2 className="mb-1 text-[8.5pt] font-extrabold uppercase tracking-wide text-black">
-                        EXPEDIENTE
-                      </h2>
-                      <div
-                        key={`exp-main-${expediente.expediente.length}`}
-                        contentEditable
-                        suppressContentEditableWarning
-                        onBlur={(e) =>
-                          onUpdateExpediente({
-                            expediente: e.currentTarget.innerText.trim(),
-                          })
-                        }
-                        className="cursor-text rounded p-0.5 text-black/95 outline-none transition hover:bg-white/60 focus:bg-white/80 focus:ring-1 focus:ring-primary/50 print:hover:bg-transparent"
-                        title="Clique para editar o Expediente diretamente"
-                      >
-                        {renderFormattedExpedienteLines(expediente.expediente, "expediente")}
-                      </div>
-                    </div>
-
-                    {/* Ouvidoria */}
-                    <div>
-                      <h2 className="mb-1 text-[8.5pt] font-extrabold uppercase tracking-wide text-black">
-                        OUVIDORIA
-                      </h2>
-                      <div
-                        key={`exp-ouv-${expediente.ouvidoria.length}`}
-                        contentEditable
-                        suppressContentEditableWarning
-                        onBlur={(e) =>
-                          onUpdateExpediente({
-                            ouvidoria: e.currentTarget.innerText.trim(),
-                          })
-                        }
-                        className="cursor-text rounded p-0.5 text-black/95 outline-none transition hover:bg-blue-50/40 focus:bg-blue-50/50 focus:ring-1 focus:ring-primary/50 print:hover:bg-transparent"
-                        title="Clique para editar a Ouvidoria diretamente"
-                      >
-                        {renderFormattedExpedienteLines(expediente.ouvidoria, "ouvidoria")}
-                      </div>
-                    </div>
-                  </div>
-                </div>
-              </div>
-            );
-          })()}
+          {/* Grade dinâmica em 2 colunas: mede altura real e equilibra Executivo/Legislativo/Expediente/Ouvidoria sem cortar nada */}
+          <ExpedienteColumns
+            expediente={expediente}
+            bodySizePt={settings.expedienteBodySizePt ?? 7.6}
+            fontStack={fontStack}
+            layoutDepsKey={`${marginV}-${marginH}-${settings.expedienteHeaderSizePt ?? 9.5}-${settings.expedienteTitleSizePt ?? 34}-${settings.expedienteCrestPx ?? 56}-${settings.runningHeaderSizePt ?? 8.5}-${settings.runningHeaderCrestPx ?? 20}`}
+            onUpdateExpediente={onUpdateExpediente}
+          />
 
           <RunningFooter
             doc={doc}
@@ -1649,6 +3241,7 @@ export function A4Preview({
       {paginatedPages.map((pageItems, pageIdx) => (
         <section
           key={`content-page-${pageIdx}`}
+          data-page-number={contentStartPage + pageIdx}
           className="gazette-sheet relative flex h-[297mm] w-[210mm] shrink-0 flex-col overflow-hidden bg-white text-black shadow-[0_12px_40px_rgba(15,23,42,0.16)] print:shadow-none"
           style={{
             padding: `${marginV}mm ${marginH}mm`,
@@ -1661,9 +3254,10 @@ export function A4Preview({
             {pageItems.map((item) => {
               const { block } = item;
               const isSelected = selectedBlockId === block.id;
-              const selectionRing = isSelected
-                ? "ring-2 ring-primary/60 ring-offset-2 rounded-[2px] print:ring-0"
-                : "hover:bg-blue-50/30 rounded-[2px] print:hover:bg-transparent";
+              const isHighlighted = highlightedBlockId === block.id;
+              const selectionRing = isHighlighted
+                ? "animate-block-locate bg-amber-50/60 rounded-[2px] print:ring-0"
+                : "rounded-[2px]";
 
               if (block.type === "section-box") {
                 const hAlign = block.horizontalAlign ?? settings.boxTextAlign ?? "center";
@@ -1684,7 +3278,10 @@ export function A4Preview({
                 return (
                   <div
                     key={item.sliceKey}
+                    data-diagramador-block-id={block.id}
                     onClick={() => onSelectBlock(block.id)}
+                    onDragOver={(e) => handleDragOverForBlock(block.id, e)}
+                    onDrop={(e) => handleDropForBlock(block.id, e)}
                     style={{
                       columnSpan: block.spanAllColumns ? "all" : "none",
                       breakInside: "avoid",
@@ -1696,9 +3293,36 @@ export function A4Preview({
                         ? `${block.customFontSizePt}pt`
                         : undefined,
                     }}
-                    className={`gazette-header-box mb-2.5 flex min-h-[34px] flex-col px-2 py-1.5 transition ${justifyClass} ${textAlignClass} ${selectionRing}`}
+                    className={`group/blk gazette-header-box relative mb-2.5 flex min-h-[34px] flex-col px-2 py-1.5 transition ${justifyClass} ${textAlignClass} ${selectionRing} ${
+                      draggingBlockId === block.id ? "opacity-45" : ""
+                    }`}
                   >
+                    {dropTarget?.blockId === block.id &&
+                      dropTarget.position === "before" && (
+                        <div className="pointer-events-none absolute -top-1 left-0 right-0 z-30 h-[3px] rounded-full bg-blue-600 print:hidden" />
+                      )}
+                    {dropTarget?.blockId === block.id &&
+                      dropTarget.position === "after" && (
+                        <div className="pointer-events-none absolute -bottom-1 left-0 right-0 z-30 h-[3px] rounded-full bg-blue-600 print:hidden" />
+                      )}
                     <div
+                      draggable
+                      onDragStart={(e) => {
+                        e.stopPropagation();
+                        handleDragStartForBlock(block.id, e);
+                      }}
+                      onDragEnd={handleDragEndForBlock}
+                      title="Arraste para mover esta caixa"
+                      className={`absolute -top-2.5 left-1 z-20 inline-flex cursor-grab select-none items-center gap-0.5 rounded-full border border-blue-200 bg-white/95 px-1.5 py-0.5 text-[9.5px] font-semibold normal-case text-blue-700 shadow-sm transition active:cursor-grabbing print:hidden ${
+                        isSelected ? "opacity-100" : "opacity-0 group-hover/blk:opacity-100"
+                      }`}
+                    >
+                      <GripVertical className="h-2.5 w-2.5" />
+                      Mover
+                    </div>
+                    <div
+                      lang="pt-BR"
+                      spellCheck={spellCheckEnabled}
                       contentEditable
                       suppressContentEditableWarning
                       onFocus={() => onSelectBlock(block.id)}
@@ -1713,6 +3337,8 @@ export function A4Preview({
                     </div>
                     {block.subtitle !== undefined && block.subtitle !== "" && (
                       <div
+                        lang="pt-BR"
+                        spellCheck={spellCheckEnabled}
                         contentEditable
                         suppressContentEditableWarning
                         onFocus={() => onSelectBlock(block.id)}
@@ -1749,29 +3375,65 @@ export function A4Preview({
                 return (
                   <div
                     key={item.sliceKey}
-                    contentEditable
-                    suppressContentEditableWarning
-                    onFocus={() => onSelectBlock(block.id)}
-                    onClick={() => onSelectBlock(block.id)}
-                    onBlur={(e) =>
-                      onUpdateBlock(block.id, {
-                        title: e.currentTarget.textContent?.trim() || "",
-                      })
-                    }
+                    onDragOver={(e) => handleDragOverForBlock(block.id, e)}
+                    onDrop={(e) => handleDropForBlock(block.id, e)}
                     style={{
                       columnSpan: block.spanAllColumns ? "all" : "none",
                       breakInside: "avoid",
                       breakAfter: "avoid",
-                      fontFamily: block.customFontFamily
-                        ? getFontStack(block.customFontFamily)
-                        : undefined,
-                      fontSize: block.customFontSizePt
-                        ? `${block.customFontSizePt}pt`
-                        : undefined,
                     }}
-                    className={`gazette-header-box mb-2 flex min-h-[28px] cursor-text flex-col px-2 py-1 font-bold uppercase leading-tight outline-none transition ${justifyClass} ${textAlignClass} ${selectionRing}`}
+                    className={`group/blk relative ${
+                      draggingBlockId === block.id ? "opacity-45" : ""
+                    }`}
                   >
-                    {block.title || "DECRETO"}
+                    {dropTarget?.blockId === block.id &&
+                      dropTarget.position === "before" && (
+                        <div className="pointer-events-none absolute -top-1 left-0 right-0 z-30 h-[3px] rounded-full bg-blue-600 print:hidden" />
+                      )}
+                    {dropTarget?.blockId === block.id &&
+                      dropTarget.position === "after" && (
+                        <div className="pointer-events-none absolute -bottom-1 left-0 right-0 z-30 h-[3px] rounded-full bg-blue-600 print:hidden" />
+                      )}
+                    <div
+                      draggable
+                      onDragStart={(e) => {
+                        e.stopPropagation();
+                        handleDragStartForBlock(block.id, e);
+                      }}
+                      onDragEnd={handleDragEndForBlock}
+                      title="Arraste para mover esta categoria"
+                      className={`absolute -top-2.5 left-1 z-20 inline-flex cursor-grab select-none items-center gap-0.5 rounded-full border border-blue-200 bg-white/95 px-1.5 py-0.5 text-[9.5px] font-semibold normal-case text-blue-700 shadow-sm transition active:cursor-grabbing print:hidden ${
+                        isSelected ? "opacity-100" : "opacity-0 group-hover/blk:opacity-100"
+                      }`}
+                    >
+                      <GripVertical className="h-2.5 w-2.5" />
+                      Mover
+                    </div>
+                    <div
+                      data-diagramador-block-id={block.id}
+                      lang="pt-BR"
+                      spellCheck={spellCheckEnabled}
+                      contentEditable
+                      suppressContentEditableWarning
+                      onFocus={() => onSelectBlock(block.id)}
+                      onClick={() => onSelectBlock(block.id)}
+                      onBlur={(e) =>
+                        onUpdateBlock(block.id, {
+                          title: e.currentTarget.textContent?.trim() || "",
+                        })
+                      }
+                      style={{
+                        fontFamily: block.customFontFamily
+                          ? getFontStack(block.customFontFamily)
+                          : undefined,
+                        fontSize: block.customFontSizePt
+                          ? `${block.customFontSizePt}pt`
+                          : undefined,
+                      }}
+                      className={`gazette-header-box mb-2 flex min-h-[28px] cursor-text flex-col px-2 py-1 font-bold uppercase leading-tight outline-none transition ${justifyClass} ${textAlignClass} ${selectionRing}`}
+                    >
+                      {block.title || "DECRETO"}
+                    </div>
                   </div>
                 );
               }
@@ -1785,9 +3447,25 @@ export function A4Preview({
                 <EditableActBlock
                   key={item.sliceKey}
                   block={effectiveBlock}
+                  sliceStart={item.sliceStart}
+                  sliceEnd={item.sliceEnd}
+                  sliceKind={item.sliceKind}
                   isSelected={isSelected}
+                  isHighlighted={isHighlighted}
+                  isDragging={draggingBlockId === block.id}
+                  dropPosition={
+                    dropTarget?.blockId === block.id ? dropTarget.position : null
+                  }
+                  canMergeWithNext={Boolean(mergeableBlockIds?.has(block.id))}
+                  spellCheckEnabled={spellCheckEnabled}
+                  defaultLineHeight={settings.lineHeight}
+                  defaultParaGapPx={settings.paragraphSpacingPx}
                   zoom={zoom}
                   onSelect={() => onSelectBlock(block.id)}
+                  onDragStartBlock={(e) => handleDragStartForBlock(block.id, e)}
+                  onDragOverBlock={(e) => handleDragOverForBlock(block.id, e)}
+                  onDropOnBlock={(e) => handleDropForBlock(block.id, e)}
+                  onDragEndBlock={handleDragEndForBlock}
                   onChangeHtml={(nextHtml) => {
                     if (
                       item.sliceStart !== undefined &&
@@ -1820,12 +3498,30 @@ export function A4Preview({
                   onResizeImage={(widthPercent) =>
                     onUpdateBlock(block.id, { imageWidthPercent: widthPercent })
                   }
+                  onStretchTextBlock={(patch) =>
+                    onUpdateBlock(block.id, patch)
+                  }
                   onToggleSpanAll={() =>
                     onUpdateBlock(block.id, {
                       spanAllColumns: !block.spanAllColumns,
                     })
                   }
                   onDelete={() => onDeleteBlock(block.id)}
+                  onMergeWithNext={
+                    onMergeBlockWithNext
+                      ? () => onMergeBlockWithNext(block.id)
+                      : undefined
+                  }
+                  onOpenSuperEditor={
+                    onOpenSuperEditor
+                      ? () => onOpenSuperEditor(block.id)
+                      : undefined
+                  }
+                  onInsertCalhauAfter={
+                    onInsertCalhauAfter
+                      ? (suggestedMm) => onInsertCalhauAfter(block.id, suggestedMm)
+                      : undefined
+                  }
                 />
               );
             })}
@@ -1842,6 +3538,7 @@ export function A4Preview({
       {/* CONTRACAPA AZUL (opcional) */}
       {settings.includeBackCover && (
         <section
+          data-page-number={contentStartPage + paginatedPages.length}
           className="gazette-sheet relative flex h-[297mm] w-[210mm] shrink-0 flex-col items-center justify-end pb-[14mm] text-white shadow-[0_12px_40px_rgba(15,23,42,0.16)] print:shadow-none"
           style={{
             backgroundColor: settings.coverColor,
