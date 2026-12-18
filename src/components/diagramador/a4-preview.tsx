@@ -1856,8 +1856,10 @@ function createMeasurementNodeForBlock(block: DiagramadorBlock, overrideHtml?: s
   }
 
   if (block.type === "section-box") {
-    wrapper.className = `${wrapper.className} mb-2.5 flex min-h-[34px] flex-col border-[1.5px] border-black px-2 py-1.5 text-center`.trim();
+    wrapper.className = `${wrapper.className} gazette-header-box mb-2.5 flex min-h-[34px] flex-col border-[1.5px] border-black px-2 py-1.5 text-center`.trim();
     wrapper.style.breakInside = "avoid";
+    if (block.customFontFamily) wrapper.style.fontFamily = getFontStack(block.customFontFamily);
+    if (block.customFontSizePt) wrapper.style.fontSize = `${block.customFontSizePt}pt`;
     const t = document.createElement("div");
     t.className = "text-[1.02em] font-bold uppercase leading-tight";
     t.textContent = block.title || "PREFEITURA MUNICIPAL";
@@ -1872,13 +1874,22 @@ function createMeasurementNodeForBlock(block: DiagramadorBlock, overrideHtml?: s
   }
 
   if (block.type === "act-category") {
-    wrapper.className = `${wrapper.className} mb-2 flex min-h-[28px] flex-col border border-black px-2 py-1 text-center text-[0.98em] font-bold uppercase leading-tight`.trim();
+    wrapper.className = `${wrapper.className} gazette-header-box mb-2 flex min-h-[28px] flex-col border border-black px-2 py-1 text-center text-[0.98em] font-bold uppercase leading-tight`.trim();
     wrapper.style.breakInside = "avoid";
+    if (block.customFontFamily) wrapper.style.fontFamily = getFontStack(block.customFontFamily);
+    if (block.customFontSizePt) wrapper.style.fontSize = `${block.customFontSizePt}pt`;
     wrapper.textContent = block.title || "DECRETO";
     return wrapper;
   }
 
   wrapper.className = wrapper.className.trim();
+  if (block.customLineHeight !== undefined) {
+    wrapper.style.setProperty("--gazette-line-height", String(block.customLineHeight));
+    wrapper.style.lineHeight = String(block.customLineHeight);
+  }
+  if (block.customParaGapPx !== undefined) {
+    wrapper.style.setProperty("--gazette-para-gap", `${block.customParaGapPx}px`);
+  }
   wrapper.innerHTML = overrideHtml ?? block.html;
   if (block.imageWidthPercent && block.imageWidthPercent < 100) {
     wrapper.querySelectorAll("img").forEach((img) => {
@@ -2581,9 +2592,9 @@ export function A4Preview({
   const marginV = settings.marginVerticalMm ?? settings.marginMm;
   const marginH = settings.marginHorizontalMm ?? settings.marginMm;
   const innerWidthMm = Math.max(120, 210 - marginH * 2);
-  // Altura útil exata da folha A4 descontando margens + cabeçalho real + rodapé real (sem desperdiçar espaço no rodapé)
+  // Altura útil exata da folha A4 descontando margens + cabeçalho real + rodapé real (com folga segura para nunca cortar a última linha)
   const headerCrestMm = Math.max(5, Math.ceil((settings.runningHeaderCrestPx ?? 20) * 0.265));
-  const headerFooterReserveMm = Math.round(headerCrestMm + 12);
+  const headerFooterReserveMm = Math.round(headerCrestMm + 16);
   const usableHeightMm = Math.max(175, 297 - marginV * 2 - headerFooterReserveMm);
   // Em 2 ou 3 colunas, limita cada imagem de PDF com folga para caber sempre 2 por coluna (= 4 por página em 2 colunas)
   const pdfMaxHeightMm =
@@ -2642,25 +2653,24 @@ export function A4Preview({
           if (settings.columns === 1) {
             return measurer.scrollHeight > measurer.clientHeight + 3;
           }
-          // Em multi-coluna, um estouro horizontal cria uma coluna extra (~35%+ da largura de 1 coluna).
-          const colThreshold = Math.max(
-            40,
-            Math.floor((measurer.clientWidth / settings.columns) * 0.35)
-          );
-          if (measurer.scrollWidth > measurer.clientWidth + colThreshold) {
+          // Em multi-coluna, qualquer conteúdo que vaze para uma coluna extra ultrapassa clientWidth + gap (~18px+).
+          // Limiar baixo (16px) garante que mesmo uma linha curta na Coluna 3 seja detectada e nunca engolida pelo overflow-hidden.
+          if (measurer.scrollWidth > measurer.clientWidth + 16) {
             return true;
           }
           // Blocos em largura total (column-span: all, ex.: PDFs/tabelas largas) empilham verticalmente
           // e estouram scrollHeight / bottom em vez de criar uma 3ª coluna horizontal.
-          if (measurer.scrollHeight > measurer.clientHeight + 3) {
-            return true;
-          }
-          const lastChild = measurer.lastElementChild as HTMLElement | null;
-          if (lastChild) {
-            const mRect = measurer.getBoundingClientRect();
-            const cRect = lastChild.getBoundingClientRect();
-            if (cRect.bottom > mRect.bottom + 3) {
+          if (measurer.querySelector(".gazette-span-all")) {
+            if (measurer.scrollHeight > measurer.clientHeight + 3) {
               return true;
+            }
+            const lastChild = measurer.lastElementChild as HTMLElement | null;
+            if (lastChild) {
+              const mRect = measurer.getBoundingClientRect();
+              const cRect = lastChild.getBoundingClientRect();
+              if (cRect.bottom > mRect.bottom + 3) {
+                return true;
+              }
             }
           }
           return false;
@@ -2717,7 +2727,7 @@ export function A4Preview({
           .filter(itemHasVisibleContent);
 
         let safetySteps = 0;
-        const MAX_STEPS = 4000;
+        const MAX_STEPS = 20000;
 
         while (queue.length > 0 && safetySteps < MAX_STEPS) {
           safetySteps++;
@@ -2740,12 +2750,8 @@ export function A4Preview({
               measurer.removeChild(node);
             }
 
-            // Tenta fatiar blocos de texto, listas ou tabelas grandes para preencher toda a coluna sem deixar buracos
-            const canSliceAct =
-              block.type === "act-content" &&
-              !block.spanAllColumns &&
-              !itemHtml.includes("gazette-pdf-embed") &&
-              !itemHtml.includes("<img");
+            // Tenta fatiar blocos de texto, listas ou tabelas grandes (inclusive se houver imagem/PDF junto com outros parágrafos)
+            const canSliceAct = block.type === "act-content" && !block.spanAllColumns;
 
             if (canSliceAct) {
               const parsed = htmlParser.parseFromString(`<div>${itemHtml}</div>`, "text/html");
@@ -3247,6 +3253,10 @@ export function A4Preview({
         if (currentPage.length > 0) {
           pages.push(currentPage);
         }
+        // Segurança absoluta: se algum documento gigantesco atingir MAX_STEPS, nunca descarta itens restantes da fila
+        if (queue.length > 0) {
+          pages.push(...queue.map((remainingItem) => [remainingItem]));
+        }
 
         measurer.textContent = "";
 
@@ -3614,7 +3624,7 @@ export function A4Preview({
         >
           <RunningHeader doc={doc} fontStack={fontStack} />
 
-          <div className="gazette-content overflow-hidden" style={contentBoxStyle}>
+          <div className="gazette-content shrink-0 overflow-hidden" style={contentBoxStyle}>
             {pageItems.map((item) => {
               const { block } = item;
               const isSelected = selectedBlockId === block.id;
