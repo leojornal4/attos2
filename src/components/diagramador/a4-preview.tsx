@@ -137,8 +137,90 @@ function EditableActBlock({
     mode: "pull-back" | "push-next";
     pushedCount: number;
   } | null>(null);
-  const [tableBarPos, setTableBarPos] = useState<{ top: number; left: number } | null>(null);
+  const [tableBarPos, setTableBarPos] = useState<{
+    top: number;
+    left: number;
+    canMergeDown: boolean;
+    canMergeUp: boolean;
+  } | null>(null);
   const activeTableCellRef = useRef<HTMLTableCellElement | null>(null);
+
+  const isEmptyTableSpacerEl = (el: Element): boolean => {
+    if (el.tagName === "BR") return true;
+    if (el.tagName === "P" || el.tagName === "DIV") {
+      if (el.querySelector("table, img")) return false;
+      const txt = (el.textContent ?? "").replace(/\u00a0/g, "").trim();
+      return txt.length === 0;
+    }
+    return false;
+  };
+
+  const findAdjacentMergeableTable = (
+    table: HTMLTableElement,
+    direction: "next" | "prev"
+  ): { target: HTMLTableElement; spacers: Element[] } | null => {
+    const spacers: Element[] = [];
+    let cur: Element | null =
+      direction === "next" ? table.nextElementSibling : table.previousElementSibling;
+    while (cur) {
+      if (cur.tagName === "TABLE") {
+        if (cur.classList.contains("gazette-header-box")) return null;
+        return { target: cur as HTMLTableElement, spacers };
+      }
+      if (isEmptyTableSpacerEl(cur)) {
+        spacers.push(cur);
+        cur = direction === "next" ? cur.nextElementSibling : cur.previousElementSibling;
+        continue;
+      }
+      return null;
+    }
+    return null;
+  };
+
+  const mergeAdjacentTables = (
+    topTable: HTMLTableElement,
+    bottomTable: HTMLTableElement,
+    spacers: Element[]
+  ) => {
+    const topRows = Array.from(topTable.rows);
+    const bottomRows = Array.from(bottomTable.rows);
+    if (bottomRows.length === 0) {
+      spacers.forEach((el) => el.remove());
+      bottomTable.remove();
+      return;
+    }
+
+    // Detecta cabeçalho repetido na 1ª linha da tabela de baixo e descarta para não duplicar
+    let startIdx = 0;
+    if (topRows.length > 0 && bottomRows.length > 1) {
+      const topHeaderCells = Array.from(topRows[0].cells).map((c) =>
+        (c.textContent ?? "").replace(/\s+/g, " ").trim().toLowerCase()
+      );
+      const bottomFirstCells = Array.from(bottomRows[0].cells).map((c) =>
+        (c.textContent ?? "").replace(/\s+/g, " ").trim().toLowerCase()
+      );
+      if (
+        topHeaderCells.length > 0 &&
+        topHeaderCells.length === bottomFirstCells.length &&
+        topHeaderCells.some((t) => t.length > 0) &&
+        topHeaderCells.every((t, i) => t === bottomFirstCells[i])
+      ) {
+        startIdx = 1;
+      }
+    }
+
+    let targetBody = topTable.tBodies[topTable.tBodies.length - 1] ?? null;
+    if (!targetBody) {
+      targetBody = document.createElement("tbody");
+      topTable.appendChild(targetBody);
+    }
+
+    for (let i = startIdx; i < bottomRows.length; i++) {
+      targetBody.appendChild(bottomRows[i]);
+    }
+    spacers.forEach((el) => el.remove());
+    bottomTable.remove();
+  };
 
   const updateActiveTableCellFromSelection = () => {
     const container = ref.current;
@@ -166,14 +248,18 @@ function EditableActBlock({
       const scale = Math.max(0.25, zoom);
       const top = Math.max(0, (tblRect.top - boxRect.top) / scale - 24);
       const left = Math.max(0, (tblRect.left - boxRect.left) / scale);
-      setTableBarPos({ top, left });
+      const canMergeDown = findAdjacentMergeableTable(table, "next") !== null;
+      const canMergeUp = findAdjacentMergeableTable(table, "prev") !== null;
+      setTableBarPos({ top, left, canMergeDown, canMergeUp });
     } else {
       activeTableCellRef.current = null;
       setTableBarPos(null);
     }
   };
 
-  const runTableMutation = (action: "del-row" | "del-col" | "add-row" | "add-col") => {
+  const runTableMutation = (
+    action: "del-row" | "del-col" | "add-row" | "add-col" | "merge-down" | "merge-up"
+  ) => {
     const cell = activeTableCellRef.current;
     const container = ref.current;
     if (!cell || !container || !container.contains(cell)) return;
@@ -244,6 +330,16 @@ function EditableActBlock({
         allCols.forEach((c, i) => {
           c.style.width = `${((vals[i] / sum) * 100).toFixed(2)}%`;
         });
+      }
+    } else if (action === "merge-down") {
+      const found = findAdjacentMergeableTable(table, "next");
+      if (found) {
+        mergeAdjacentTables(table, found.target, found.spacers);
+      }
+    } else if (action === "merge-up") {
+      const found = findAdjacentMergeableTable(table, "prev");
+      if (found) {
+        mergeAdjacentTables(found.target, table, found.spacers);
       }
     }
 
@@ -1105,6 +1201,39 @@ function EditableActBlock({
           >
             ↕+
           </button>
+          {(tableBarPos.canMergeDown || tableBarPos.canMergeUp) && (
+            <>
+              <span className="h-3 w-px bg-zinc-200" />
+              {tableBarPos.canMergeDown && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    runTableMutation("merge-down");
+                  }}
+                  className="inline-flex items-center gap-0.5 rounded bg-emerald-50 px-1.5 py-0.5 font-semibold text-emerald-700 transition hover:bg-emerald-100"
+                  title="Juntar com a tabela imediatamente abaixo (remove cabeçalho duplicado automaticamente)"
+                >
+                  <Combine className="h-2.5 w-2.5" />
+                  Juntar abaixo
+                </button>
+              )}
+              {tableBarPos.canMergeUp && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    runTableMutation("merge-up");
+                  }}
+                  className="inline-flex items-center gap-0.5 rounded bg-emerald-50 px-1.5 py-0.5 font-semibold text-emerald-700 transition hover:bg-emerald-100"
+                  title="Juntar com a tabela imediatamente acima (remove cabeçalho duplicado automaticamente)"
+                >
+                  <Combine className="h-2.5 w-2.5" />
+                  Juntar acima
+                </button>
+              )}
+            </>
+          )}
         </div>
       )}
 

@@ -10,6 +10,7 @@ import {
   Building2,
   Check,
   Columns2,
+  Combine,
   Eraser,
   IndentDecrease,
   IndentIncrease,
@@ -520,7 +521,9 @@ export function SuperBlockEditorModal({
     insertHtmlAtCursor(html, "Bloco de assinatura inserido (alinhado à esquerda).");
   };
 
-  const handleTableAction = (action: "add-row" | "del-row" | "add-col" | "del-col") => {
+  const handleTableAction = (
+    action: "add-row" | "del-row" | "add-col" | "del-col" | "merge-table"
+  ) => {
     const cell = getActiveTableCell();
     if (!cell) {
       showToast("Clique dentro de uma célula de tabela primeiro.");
@@ -530,6 +533,81 @@ export function SuperBlockEditorModal({
     const table = cell.closest("table");
     if (!tr || !table) return;
     const cellIdx = Array.from(tr.children).indexOf(cell);
+
+    if (action === "merge-table") {
+      const isEmptySpacer = (el: Element): boolean => {
+        if (el.tagName === "BR") return true;
+        if (el.tagName === "P" || el.tagName === "DIV") {
+          if (el.querySelector("table, img")) return false;
+          return (el.textContent ?? "").replace(/\u00a0/g, "").trim().length === 0;
+        }
+        return false;
+      };
+      const findAdj = (dir: "next" | "prev") => {
+        const spacers: Element[] = [];
+        let cur: Element | null =
+          dir === "next" ? table.nextElementSibling : table.previousElementSibling;
+        while (cur) {
+          if (cur.tagName === "TABLE") {
+            if (cur.classList.contains("gazette-header-box")) return null;
+            return { target: cur as HTMLTableElement, spacers };
+          }
+          if (isEmptySpacer(cur)) {
+            spacers.push(cur);
+            cur = dir === "next" ? cur.nextElementSibling : cur.previousElementSibling;
+            continue;
+          }
+          return null;
+        }
+        return null;
+      };
+
+      const nextFound = findAdj("next");
+      const prevFound = nextFound ? null : findAdj("prev");
+      const pair = nextFound
+        ? { top: table, bottom: nextFound.target, spacers: nextFound.spacers }
+        : prevFound
+          ? { top: prevFound.target, bottom: table, spacers: prevFound.spacers }
+          : null;
+
+      if (!pair) {
+        showToast("Nenhuma tabela imediatamente abaixo ou acima para juntar.");
+        return;
+      }
+
+      const topRows = Array.from(pair.top.rows);
+      const bottomRows = Array.from(pair.bottom.rows);
+      let startIdx = 0;
+      if (topRows.length > 0 && bottomRows.length > 1) {
+        const topHeader = Array.from(topRows[0].cells).map((c) =>
+          (c.textContent ?? "").replace(/\s+/g, " ").trim().toLowerCase()
+        );
+        const bottomFirst = Array.from(bottomRows[0].cells).map((c) =>
+          (c.textContent ?? "").replace(/\s+/g, " ").trim().toLowerCase()
+        );
+        if (
+          topHeader.length > 0 &&
+          topHeader.length === bottomFirst.length &&
+          topHeader.some((t) => t.length > 0) &&
+          topHeader.every((t, i) => t === bottomFirst[i])
+        ) {
+          startIdx = 1;
+        }
+      }
+      let targetBody = pair.top.tBodies[pair.top.tBodies.length - 1] ?? null;
+      if (!targetBody) {
+        targetBody = document.createElement("tbody");
+        pair.top.appendChild(targetBody);
+      }
+      for (let i = startIdx; i < bottomRows.length; i++) {
+        targetBody.appendChild(bottomRows[i]);
+      }
+      pair.spacers.forEach((s) => s.remove());
+      pair.bottom.remove();
+      syncDraft();
+      showToast("Tabelas unidas em uma única tabela contínua!");
+      return;
+    }
 
     if (action === "add-row") {
       const newTr = document.createElement("tr");
@@ -1195,6 +1273,16 @@ export function SuperBlockEditorModal({
             >
               <Trash2 className="h-3 w-3" />
               Col
+            </button>
+            <button
+              type="button"
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => handleTableAction("merge-table")}
+              className="inline-flex items-center gap-0.5 rounded-lg border border-emerald-200 bg-emerald-50/80 px-2 py-1 text-[10.5px] font-semibold text-emerald-700 hover:bg-emerald-100"
+              title="Juntar esta tabela com a tabela imediatamente abaixo ou acima (remove cabeçalho repetido automaticamente)"
+            >
+              <Combine className="h-3 w-3" />
+              Juntar tabela
             </button>
 
             <div className="mx-0.5 h-4 w-px bg-zinc-200" />
