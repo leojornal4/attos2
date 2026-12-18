@@ -110,28 +110,94 @@ export function EditionsProvider({ children }: { children: React.ReactNode }) {
   const [loading, setLoading] = useState(true);
 
   const refreshEditions = useCallback(async () => {
-    setLoading(true);
+    // 1. Hidratação instantânea do cache da sessão (0ms de skeleton ao navegar/voltar!)
+    let hadCachedLight = false;
     try {
-      const response = await fetch("/api/editions", { cache: "no-store" });
-      if (response.ok) {
-        const data = (await response.json()) as {
+      const cachedRaw = sessionStorage.getItem("attos2_editions_light_cache_v1");
+      if (cachedRaw) {
+        const cached = JSON.parse(cachedRaw) as { ts: number; editions: LocalEdition[] };
+        if (
+          Array.isArray(cached.editions) &&
+          cached.editions.length > 0 &&
+          Date.now() - cached.ts < 300_000
+        ) {
+          setDataSource("supabase");
+          setTablesReady(true);
+          setEditions(cached.editions);
+          setLoading(false);
+          hadCachedLight = true;
+        }
+      }
+    } catch {
+      // ignora
+    }
+
+    if (!hadCachedLight) {
+      setLoading(true);
+    }
+
+    try {
+      // 2. Fase rápida (light=1): busca apenas metadados e capas (~10KB, sem o texto gigante de todas as páginas)
+      const lightRes = await fetch("/api/editions?light=1");
+      if (lightRes.ok) {
+        const lightData = (await lightRes.json()) as {
           source: "supabase" | "demo";
           tablesReady: boolean;
           reason?: string;
           editions: LocalEdition[];
         };
 
-        if (data.source === "supabase" && data.tablesReady) {
+        if (lightData.source === "supabase" && lightData.tablesReady) {
           setDataSource("supabase");
           setTablesReady(true);
           setDbNotice(null);
-          setEditions(data.editions);
+          setEditions((prev) => {
+            const textMap = new Map(
+              prev
+                .filter((e) => e.pagesText && e.pagesText.length > 0)
+                .map((e) => [e.id, e.pagesText])
+            );
+            return lightData.editions.map((ed) => ({
+              ...ed,
+              pagesText:
+                ed.pagesText && ed.pagesText.length > 0
+                  ? ed.pagesText
+                  : textMap.get(ed.id) ?? [],
+            }));
+          });
+          setLoading(false);
+          try {
+            sessionStorage.setItem(
+              "attos2_editions_light_cache_v1",
+              JSON.stringify({ ts: Date.now(), editions: lightData.editions })
+            );
+          } catch {
+            // ignora se cota excedida
+          }
+
+          // 3. Fase silenciosa em segundo plano: baixa o texto completo das páginas para a busca interna sem travar a tela!
+          void fetch("/api/editions")
+            .then((r) => (r.ok ? r.json() : null))
+            .then(
+              (
+                fullData: {
+                  source: "supabase" | "demo";
+                  tablesReady: boolean;
+                  editions: LocalEdition[];
+                } | null
+              ) => {
+                if (fullData?.source === "supabase" && fullData.tablesReady) {
+                  setEditions(fullData.editions);
+                }
+              }
+            )
+            .catch(() => {});
           return;
         }
 
         setDataSource("demo");
         setTablesReady(false);
-        setDbNotice(data.reason ?? null);
+        setDbNotice(lightData.reason ?? null);
       }
     } catch {
       setDataSource("demo");

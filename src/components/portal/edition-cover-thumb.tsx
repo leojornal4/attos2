@@ -64,7 +64,8 @@ export function EditionCoverThumb({
           src={imgSrc}
           alt={`Capa da Edição nº ${edition.editionNumber}`}
           onError={handleImgError}
-          loading="lazy"
+          loading="eager"
+          decoding="async"
           className="h-full w-full object-cover object-top transition-transform duration-300 group-hover:scale-[1.02]"
           referrerPolicy="no-referrer"
         />

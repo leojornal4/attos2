@@ -23,7 +23,7 @@ function formatBytesLabel(bytes: number | null): string | undefined {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-export async function GET() {
+export async function GET(request: Request) {
   if (!isAdminSupabaseConfigured()) {
     return NextResponse.json({
       source: "demo",
@@ -34,12 +34,29 @@ export async function GET() {
   }
 
   try {
+    const url = new URL(request.url);
+    const isLight = url.searchParams.get("light") === "1";
     const supabase = createAdminSupabaseClient();
 
-    const { data: rows, error } = await supabase
-      .from("editions")
-      .select(
-        `
+    const selectColumns = isLight
+      ? `
+        id,
+        edition_number,
+        year,
+        title,
+        summary,
+        status,
+        published_at,
+        page_count,
+        storage_path,
+        cover_url,
+        file_name,
+        file_size_bytes,
+        act_tags,
+        file_hash,
+        organizations ( name )
+      `
+      : `
         id,
         edition_number,
         year,
@@ -56,8 +73,11 @@ export async function GET() {
         file_hash,
         organizations ( name ),
         edition_pages ( page_number, content )
-      `
-      )
+      `;
+
+    const { data: rows, error } = await supabase
+      .from("editions")
+      .select(selectColumns)
       .order("published_at", { ascending: false })
       .limit(100);
 
@@ -70,7 +90,8 @@ export async function GET() {
       });
     }
 
-    const editions = (rows ?? []).map((row) => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const editions = ((rows ?? []) as any[]).map((row) => {
       const orgRel = row.organizations as unknown as
         | { name?: string }
         | { name?: string }[]
@@ -84,9 +105,11 @@ export async function GET() {
         content: string;
       }[];
 
-      const pagesText: PdfPageText[] = pagesRel
-        .sort((a, b) => a.page_number - b.page_number)
-        .map((p) => ({ page: p.page_number, text: p.content }));
+      const pagesText: PdfPageText[] = isLight
+        ? []
+        : pagesRel
+            .sort((a, b) => a.page_number - b.page_number)
+            .map((p) => ({ page: p.page_number, text: p.content }));
 
       let pdfUrl: string | undefined;
       if (row.storage_path) {
@@ -124,11 +147,23 @@ export async function GET() {
       };
     });
 
-    return NextResponse.json({
-      source: "supabase",
-      tablesReady: true,
-      editions,
-    });
+    return NextResponse.json(
+      {
+        source: "supabase",
+        tablesReady: true,
+        light: isLight,
+        editions,
+      },
+      {
+        headers: isLight
+          ? {
+              "Cache-Control": "public, s-maxage=30, stale-while-revalidate=300",
+            }
+          : {
+              "Cache-Control": "public, s-maxage=15, stale-while-revalidate=120",
+            },
+      }
+    );
   } catch (err) {
     return NextResponse.json(
       {
