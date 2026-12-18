@@ -6,6 +6,7 @@ import {
   AlertTriangle,
   CheckCircle2,
   ChevronRight,
+  Clock,
   Cloud,
   ExternalLink,
   FileText,
@@ -20,6 +21,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
+import { Progress } from "@/components/ui/progress";
 import {
   Table,
   TableBody,
@@ -93,6 +95,12 @@ export function GDriveImportPreview() {
   const [breadcrumbs, setBreadcrumbs] = useState<BreadcrumbEntry[]>([]);
   const [items, setItems] = useState<DriveItem[]>([]);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [importProgressState, setImportProgressState] = useState<{
+    title: string;
+    detail: string;
+    percent: number;
+    etaLabel: string;
+  } | null>(null);
   const [importedIds, setImportedIds] = useState<string[]>([]);
   const [pendingConflictFiles, setPendingConflictFiles] = useState<{
     all: DriveItem[];
@@ -312,9 +320,16 @@ export function GDriveImportPreview() {
       try {
         for (let i = 0; i < selectedFolders.length; i++) {
           const folder = selectedFolders[i];
+          const pct = Math.max(8, Math.round(((i + 0.5) / selectedFolders.length) * 100));
           setImportProgress(
             `Lendo pasta ${i + 1} de ${selectedFolders.length}: ${folder.name}...`
           );
+          setImportProgressState({
+            title: `Lendo pastas do Google Drive (${i + 1} de ${selectedFolders.length})`,
+            detail: folder.name,
+            percent: pct,
+            etaLabel: "Mapeando PDFs...",
+          });
           const nestedPdfs = await collectPdfsInFolderRecursive(
             accessToken,
             folder.id
@@ -329,10 +344,12 @@ export function GDriveImportPreview() {
         );
         setImporting(false);
         setImportProgress(null);
+        setImportProgressState(null);
         return;
       } finally {
         setImporting(false);
         setImportProgress(null);
+        setImportProgressState(null);
       }
     }
 
@@ -372,10 +389,28 @@ export function GDriveImportPreview() {
     setError(null);
 
     try {
-
       let completed = 0;
       const total = filesToImport.length;
+      const startedAt = Date.now();
       const CONCURRENCY = fastMode ? 6 : 3;
+
+      const formatEta = (done: number, all: number) => {
+        if (done <= 0 || done >= all) return done >= all ? "Concluído!" : "Calculando tempo...";
+        const elapsedMs = Date.now() - startedAt;
+        const remainingSec = Math.max(1, Math.round(((elapsedMs / done) * (all - done)) / 1000));
+        if (remainingSec < 60) return `~${remainingSec}s restantes`;
+        const m = Math.floor(remainingSec / 60);
+        const s = remainingSec % 60;
+        return `~${m}m ${s}s restantes`;
+      };
+
+      setImportProgress(`Iniciando sincronização de ${total} arquivo(s)...`);
+      setImportProgressState({
+        title: `Sincronizando 0 de ${total} edição(ões)`,
+        detail: filesToImport[0]?.name ?? "Preparando arquivos...",
+        percent: 4,
+        etaLabel: "Calculando tempo...",
+      });
 
       async function processSingleFile(file: DriveItem) {
         // URL permanente de miniatura do Drive (não expira como o thumbnailLink temporário)
@@ -461,6 +496,12 @@ export function GDriveImportPreview() {
         setImportProgress(
           `Concluído ${completed} de ${total}: ${file.name}`
         );
+        setImportProgressState({
+          title: `Sincronizando ${completed} de ${total} edição(ões)`,
+          detail: file.name,
+          percent: Math.round((completed / total) * 100),
+          etaLabel: formatEta(completed, total),
+        });
       }
 
       // Pool paralelo (3 simultâneos no modo completo, 6 no modo rápido)
@@ -487,6 +528,7 @@ export function GDriveImportPreview() {
     } finally {
       setImporting(false);
       setImportProgress(null);
+      setImportProgressState(null);
     }
   }
 
@@ -732,9 +774,36 @@ export function GDriveImportPreview() {
         </div>
       </div>
 
-      {importProgress && (
-        <div className="rounded-md border border-blue-200 bg-blue-50/60 px-3 py-2 text-xs text-blue-800">
-          {importProgress}
+      {(importProgressState || importProgress) && (
+        <div className="rounded-xl border border-blue-200 bg-blue-50/70 px-3.5 py-2.5 shadow-2xs">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div className="flex min-w-0 items-center gap-2 font-semibold text-blue-950">
+              <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-blue-600" />
+              <span className="truncate">
+                {importProgressState?.title ?? importProgress}
+              </span>
+            </div>
+            <div className="flex shrink-0 items-center gap-1.5">
+              {importProgressState?.etaLabel && (
+                <Badge variant="default" className="gap-1 py-0 text-[10.5px]">
+                  <Clock className="h-2.5 w-2.5" />
+                  {importProgressState.etaLabel}
+                </Badge>
+              )}
+              <Badge variant="secondary" className="py-0 text-[10.5px] font-bold">
+                {importProgressState?.percent ?? 10}%
+              </Badge>
+            </div>
+          </div>
+          {importProgressState?.detail && (
+            <p className="mt-1 truncate text-[11px] text-blue-800/80">
+              {importProgressState.detail}
+            </p>
+          )}
+          <Progress
+            value={importProgressState?.percent ?? 15}
+            className="mt-2 h-2"
+          />
         </div>
       )}
 
