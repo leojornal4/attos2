@@ -283,14 +283,24 @@ function EditableActBlock({
   const lastHtmlRef = useRef<string>(block.html);
   const isPurePdfHtml = (html: string): boolean => {
     if (!html.includes("gazette-pdf-embed")) return false;
-    // Remove blocos de PDF embutido e verifica se sobrou texto ou tabela real no mesmo bloco
-    const stripped = html
-      .replace(/<div\b[^>]*class="[^"]*gazette-pdf-embed[^"]*"[^>]*>[\s\S]*?<\/div>/gi, "")
-      .replace(/<br\s*\/?>/gi, "")
-      .replace(/<[^>]+>/g, "")
-      .replace(/&nbsp;/gi, " ")
-      .trim();
-    return stripped.length === 0 && !/<table\b/i.test(html);
+    if (/<(table|ul|ol|h[1-6])\b/i.test(html)) return false;
+    if (typeof window !== "undefined") {
+      const parsed = new DOMParser().parseFromString(`<div>${html}</div>`, "text/html");
+      const root = parsed.body.firstElementChild;
+      if (!root) return false;
+      const children = Array.from(root.children);
+      if (children.length === 0) return false;
+      const allPureMedia = children.every((el) => {
+        if (el.classList.contains("gazette-pdf-embed")) {
+          // Se por acaso houver parágrafos de matéria dentro de uma div de PDF, NÃO bloqueia edição!
+          if (el.querySelector("p, table, ul, ol")) return false;
+          return true;
+        }
+        return isEmptyTableSpacerEl(el);
+      });
+      return allPureMedia && children.some((el) => el.classList.contains("gazette-pdf-embed"));
+    }
+    return false;
   };
   const isPdfBlock = isPurePdfHtml(block.html);
   const isSliceOfLargerBlock =
@@ -588,10 +598,19 @@ function EditableActBlock({
     onChangeHtml(updated);
   };
 
+  const unlockTrappedTextInDom = (container: HTMLElement) => {
+    container.querySelectorAll<HTMLElement>('[contenteditable="false"]').forEach((el) => {
+      if (el.querySelector("p, table, ul, ol")) {
+        el.removeAttribute("contenteditable");
+      }
+    });
+  };
+
   useEffect(() => {
     if (!ref.current) return;
     if (!initializedRef.current) {
       ref.current.innerHTML = block.html;
+      unlockTrappedTextInDom(ref.current);
       lastHtmlRef.current = block.html;
       initializedRef.current = true;
       return;
@@ -608,6 +627,7 @@ function EditableActBlock({
         return;
       }
       ref.current.innerHTML = block.html;
+      unlockTrappedTextInDom(ref.current);
       lastHtmlRef.current = block.html;
     }
   }, [block.html]);
