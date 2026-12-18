@@ -2401,10 +2401,14 @@ export function A4Preview({
   // Paginador real por altura A4: enche Coluna 1 -> pula para Coluna 2 (e 3) -> flui parágrafos entre páginas sem deixar buracos
   useEffect(() => {
     let cancelled = false;
-    // Se o usuário está digitando dentro da folha A4, espera 1.5s de pausa antes de repaginar para digitação 100% fluida
-    const isTypingInA4 =
-      typeof document !== "undefined" &&
-      Boolean(document.activeElement?.closest(".gazette-content"));
+    // Se o usuário está digitando texto dentro da folha A4, espera 1.5s de pausa antes de repaginar
+    // (clicar em botões de redimensionar PDF/Calhau repagina imediatamente em 220ms)
+    const activeEl = typeof document !== "undefined" ? (document.activeElement as HTMLElement | null) : null;
+    const isTypingInA4 = Boolean(
+      activeEl &&
+        activeEl.isContentEditable &&
+        activeEl.closest(".gazette-content")
+    );
     const delayMs = isTypingInA4 ? 1500 : 220;
 
     const timer = window.setTimeout(() => {
@@ -2440,13 +2444,28 @@ export function A4Preview({
           if (settings.columns === 1) {
             return measurer.scrollHeight > measurer.clientHeight + 3;
           }
-          // Em multi-coluna, um estouro real cria uma coluna inteira extra (~35%+ da largura de 1 coluna).
-          // Usar limiar de coluna evita falsos positivos quando uma tabela ou URL ultrapassa poucos pixels na Coluna 1.
+          // Em multi-coluna, um estouro horizontal cria uma coluna extra (~35%+ da largura de 1 coluna).
           const colThreshold = Math.max(
             40,
             Math.floor((measurer.clientWidth / settings.columns) * 0.35)
           );
-          return measurer.scrollWidth > measurer.clientWidth + colThreshold;
+          if (measurer.scrollWidth > measurer.clientWidth + colThreshold) {
+            return true;
+          }
+          // Blocos em largura total (column-span: all, ex.: PDFs/tabelas largas) empilham verticalmente
+          // e estouram scrollHeight / bottom em vez de criar uma 3ª coluna horizontal.
+          if (measurer.scrollHeight > measurer.clientHeight + 3) {
+            return true;
+          }
+          const lastChild = measurer.lastElementChild as HTMLElement | null;
+          if (lastChild) {
+            const mRect = measurer.getBoundingClientRect();
+            const cRect = lastChild.getBoundingClientRect();
+            if (cRect.bottom > mRect.bottom + 3) {
+              return true;
+            }
+          }
+          return false;
         };
 
         const isShortHeadingBlock = (b: DiagramadorBlock): boolean => {
