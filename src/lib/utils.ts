@@ -24,9 +24,24 @@ export function formatDate(dateString: string): string {
 }
 
 /**
+ * Converte URLs de preview embutido do Google Drive (/preview) em link de abertura limpa em nova aba (/view).
+ */
+export function getNewTabPdfUrl(pdfUrl?: string): string | undefined {
+  if (!pdfUrl) return undefined;
+  const driveMatch = pdfUrl.match(/drive\.google\.com\/file\/d\/([a-zA-Z0-9_-]+)/);
+  if (driveMatch?.[1]) {
+    return `https://drive.google.com/file/d/${driveMatch[1]}/view`;
+  }
+  return pdfUrl;
+}
+
+/**
  * Converte URLs do Google Drive (/preview) ou Supabase Storage em link de download direto.
  */
-export function getDirectDownloadUrl(pdfUrl?: string): string | undefined {
+export function getDirectDownloadUrl(
+  pdfUrl?: string,
+  fileName?: string
+): string | undefined {
   if (!pdfUrl) return undefined;
 
   const driveMatch = pdfUrl.match(/drive\.google\.com\/file\/d\/([a-zA-Z0-9_-]+)/);
@@ -36,7 +51,8 @@ export function getDirectDownloadUrl(pdfUrl?: string): string | undefined {
 
   if (pdfUrl.includes("/storage/v1/object/public/")) {
     const sep = pdfUrl.includes("?") ? "&" : "?";
-    return `${pdfUrl}${sep}download=`;
+    const safeName = fileName ? encodeURIComponent(fileName) : "";
+    return `${pdfUrl}${sep}download=${safeName}`;
   }
 
   return pdfUrl;

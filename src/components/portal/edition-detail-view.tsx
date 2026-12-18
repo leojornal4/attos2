@@ -22,15 +22,51 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { HighlightText } from "@/components/ui/highlight-text";
-import { useEditions } from "@/components/providers/editions-provider";
+import {
+  useEditions,
+  type LocalEdition,
+} from "@/components/providers/editions-provider";
 import { findPdfTextMatches } from "@/lib/pdf-processor";
 import { trackAnalyticsEvent } from "@/lib/track-client";
-import { cn, formatDate, getDirectDownloadUrl } from "@/lib/utils";
+import {
+  cn,
+  formatDate,
+  getDirectDownloadUrl,
+  getNewTabPdfUrl,
+} from "@/lib/utils";
 
 export function EditionDetailView({ id }: { id: string }) {
   const searchParams = useSearchParams();
-  const { publishedEditions, getEditionById } = useEditions();
-  const edition = getEditionById(id);
+  const { publishedEditions, getEditionById, loading: providerLoading } = useEditions();
+  const contextEdition = getEditionById(id);
+  const [directEdition, setDirectEdition] = useState<LocalEdition | null>(null);
+  const [fetchingDirect, setFetchingDirect] = useState(false);
+
+  // Se o link compartilhado (/edicao/[id]) foi aberto em nova aba ou fora das 100 mais recentes, busca direto na API!
+  useEffect(() => {
+    if (contextEdition) {
+      setDirectEdition(null);
+      return;
+    }
+    let active = true;
+    setFetchingDirect(true);
+    fetch(`/api/editions/${encodeURIComponent(id)}`)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((json: { edition?: LocalEdition } | null) => {
+        if (active && json?.edition) {
+          setDirectEdition(json.edition);
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (active) setFetchingDirect(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [id, contextEdition]);
+
+  const edition = contextEdition ?? directEdition;
 
   const initialQuery = searchParams.get("q") ?? "";
   const initialPage = Number(searchParams.get("page")) || 1;
@@ -90,6 +126,16 @@ export function EditionDetailView({ id }: { id: string }) {
     return () => window.clearTimeout(timer);
   }, [edition, inEditionQuery, matches.length]);
 
+  if (!edition && (providerLoading || fetchingDirect)) {
+    return (
+      <div className="mx-auto max-w-5xl space-y-4 py-10">
+        <div className="h-8 w-40 animate-pulse rounded-lg bg-zinc-200/70" />
+        <div className="h-12 w-72 animate-pulse rounded-lg bg-zinc-200/70" />
+        <div className="h-[65vh] w-full animate-pulse rounded-xl bg-zinc-100" />
+      </div>
+    );
+  }
+
   if (!edition) {
     return (
       <div className="mx-auto max-w-2xl space-y-4 py-16 text-center">
@@ -121,23 +167,39 @@ export function EditionDetailView({ id }: { id: string }) {
     return url.toString();
   }
 
-  function handleCopyShareLink() {
+  async function handleCopyShareLink() {
     const url = buildShareUrl();
-    void navigator.clipboard?.writeText(url);
-    setCopiedLink(true);
-    window.setTimeout(() => setCopiedLink(false), 2000);
+    try {
+      if (navigator.clipboard && window.isSecureContext) {
+        await navigator.clipboard.writeText(url);
+      } else {
+        const ta = document.createElement("textarea");
+        ta.value = url;
+        ta.style.position = "fixed";
+        ta.style.opacity = "0";
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand("copy");
+        ta.remove();
+      }
+      setCopiedLink(true);
+      window.setTimeout(() => setCopiedLink(false), 2000);
+    } catch {
+      window.prompt("Copie o link oficial desta edição:", url);
+    }
   }
 
-  function handleShareWhatsApp() {
-    const url = buildShareUrl();
-    const pageNote = activePage > 1 ? ` (Página ${activePage})` : "";
-    const text = `Confira ${edition!.title}${pageNote} — ${formatDate(edition!.publishedAt)} no Jornal Oficial: ${url}`;
-    window.open(
-      `https://wa.me/?text=${encodeURIComponent(text)}`,
-      "_blank",
-      "noopener,noreferrer"
-    );
-  }
+  const shareUrl = buildShareUrl();
+  const whatsappHref = `https://api.whatsapp.com/send?text=${encodeURIComponent(
+    `Confira ${edition.title}${
+      activePage > 1 ? ` (Página ${activePage})` : ""
+    } — ${formatDate(edition.publishedAt)} no Jornal Oficial: ${shareUrl}`
+  )}`;
+  const newTabPdfUrl = getNewTabPdfUrl(edition.pdfUrl);
+  const directDownloadUrl = getDirectDownloadUrl(
+    edition.pdfUrl,
+    edition.fileName ?? `edicao-${edition.editionNumber}.pdf`
+  );
 
   return (
     <div className="mx-auto max-w-5xl space-y-6">
@@ -214,18 +276,20 @@ export function EditionDetailView({ id }: { id: string }) {
           <Button
             variant="outline"
             size="sm"
-            onClick={handleShareWhatsApp}
+            asChild
             className="border-emerald-200 text-emerald-700 hover:bg-emerald-50 hover:text-emerald-800"
           >
-            <MessageCircle className="h-3.5 w-3.5" />
-            WhatsApp
+            <a href={whatsappHref} target="_blank" rel="noopener noreferrer">
+              <MessageCircle className="h-3.5 w-3.5" />
+              WhatsApp
+            </a>
           </Button>
 
-          {edition.pdfUrl && (
+          {newTabPdfUrl && (
             <>
               <Button variant="outline" size="sm" asChild>
                 <a
-                  href={edition.pdfUrl}
+                  href={newTabPdfUrl}
                   target="_blank"
                   rel="noopener noreferrer"
                   title="Abrir PDF em nova aba"
@@ -237,12 +301,10 @@ export function EditionDetailView({ id }: { id: string }) {
 
               <Button size="sm" asChild>
                 <a
-                  href={getDirectDownloadUrl(edition.pdfUrl)}
+                  href={directDownloadUrl ?? newTabPdfUrl}
                   target="_blank"
                   rel="noopener noreferrer"
-                  download={
-                    edition.fileName ?? `edicao-${edition.editionNumber}.pdf`
-                  }
+                  title="Baixar arquivo PDF oficial"
                 >
                   <Download className="h-3.5 w-3.5" />
                   Baixar PDF
