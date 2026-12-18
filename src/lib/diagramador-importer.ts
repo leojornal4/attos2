@@ -1143,6 +1143,7 @@ function normalizeActHtmlToGazetteStandard(html: string): string {
   const ataHeadingRe =
     /^ATA(?:\s*$|\s+(?:N[º°o]|DA\b|DE\b|DO\b|DOS\b|DAS\b|SESS[ÃA]O\b|COMPLEMENTAR\b|CIRCUNSTANCIADA\b|DE\s+REGISTRO\b))/i;
   const portariaHeadingRe = /^PORTARIA\b/i;
+  const resolucaoHeadingRe = /^RESOLU[ÇC][ÃA]O\b/i;
   const pluralSignatureRe = /^\(aa\)\s+/i;
   const inlineRoleSplitRe =
     /^(\(a\)\s+.+?)\s+((?:Secret[áa]ri[oa]|Subsecret[áa]ri[oa]|Prefeit[oa]|Vice-Prefeit[oa]|Procurador(?:a)?|Controlador(?:a)?|Presidente|Diretor(?:a)?|Ouvidor(?:a)?|Coordenador(?:a)?|Chefe|Gestor(?:a)?|Ordenador(?:a)?)\b.*)$/i;
@@ -1161,8 +1162,13 @@ function normalizeActHtmlToGazetteStandard(html: string): string {
     const text = (p.textContent ?? "").replace(/\s+/g, " ").trim();
     if (!text) continue;
 
-    // Antes de títulos de ATA ou PORTARIA: garante 1 Enter editável antes (sem duplicar)
-    if (text.length <= 160 && (ataHeadingRe.test(text) || portariaHeadingRe.test(text))) {
+    // Antes de títulos de ATA, PORTARIA ou RESOLUÇÃO: garante 1 Enter editável antes (sem duplicar)
+    if (
+      text.length <= 160 &&
+      (ataHeadingRe.test(text) ||
+        portariaHeadingRe.test(text) ||
+        resolucaoHeadingRe.test(text))
+    ) {
       const prevEl = p.previousElementSibling;
       const prevIsHeaderBox =
         prevEl !== null && prevEl.classList.contains("gazette-header-box");
