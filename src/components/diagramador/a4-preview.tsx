@@ -39,22 +39,195 @@ interface A4PreviewProps {
   onBlockPagesChange?: (map: Record<string, BlockPageSliceInfo[]>) => void;
 }
 
+function isEmptyTableSpacerEl(el: Element): boolean {
+  if (el.tagName === "BR") return true;
+  if (el.tagName === "P" || el.tagName === "DIV") {
+    if (el.querySelector("table, img")) return false;
+    const txt = (el.textContent ?? "").replace(/\u00a0/g, "").trim();
+    return txt.length === 0;
+  }
+  return false;
+}
+
+function findAdjacentMergeableTable(
+  table: Element,
+  direction: "next" | "prev"
+): { target: HTMLTableElement; spacers: Element[] } | null {
+  const spacers: Element[] = [];
+  let cur: Element | null =
+    direction === "next" ? table.nextElementSibling : table.previousElementSibling;
+  while (cur) {
+    if (cur.tagName === "TABLE") {
+      if (cur.classList.contains("gazette-header-box")) return null;
+      return { target: cur as HTMLTableElement, spacers };
+    }
+    if (isEmptyTableSpacerEl(cur)) {
+      spacers.push(cur);
+      cur = direction === "next" ? cur.nextElementSibling : cur.previousElementSibling;
+      continue;
+    }
+    return null;
+  }
+  return null;
+}
+
+function mergeAdjacentTables(
+  topTable: HTMLTableElement,
+  bottomTable: HTMLTableElement,
+  spacers: Element[]
+) {
+  const topRows = Array.from(topTable.rows);
+  const bottomRows = Array.from(bottomTable.rows);
+  if (bottomRows.length === 0) {
+    spacers.forEach((el) => el.remove());
+    bottomTable.remove();
+    return;
+  }
+
+  // Detecta cabeçalho repetido na 1ª linha da tabela de baixo e descarta para não duplicar
+  let startIdx = 0;
+  if (topRows.length > 0 && bottomRows.length > 1) {
+    const topHeaderCells = Array.from(topRows[0].cells).map((c) =>
+      (c.textContent ?? "").replace(/\s+/g, " ").trim().toLowerCase()
+    );
+    const bottomFirstCells = Array.from(bottomRows[0].cells).map((c) =>
+      (c.textContent ?? "").replace(/\s+/g, " ").trim().toLowerCase()
+    );
+    if (
+      topHeaderCells.length > 0 &&
+      topHeaderCells.length === bottomFirstCells.length &&
+      topHeaderCells.some((t) => t.length > 0) &&
+      topHeaderCells.every((t, i) => t === bottomFirstCells[i])
+    ) {
+      startIdx = 1;
+    }
+  }
+
+  let targetBody = topTable.tBodies[topTable.tBodies.length - 1] ?? null;
+  if (!targetBody) {
+    targetBody = topTable.ownerDocument.createElement("tbody");
+    topTable.appendChild(targetBody);
+  }
+
+  for (let i = startIdx; i < bottomRows.length; i++) {
+    targetBody.appendChild(bottomRows[i]);
+  }
+  spacers.forEach((el) => el.remove());
+  bottomTable.remove();
+}
+
+function blockStartsWithDataTable(html: string): boolean {
+  if (typeof window === "undefined" || !html.includes("<table")) return false;
+  const parsed = new DOMParser().parseFromString(`<div>${html}</div>`, "text/html");
+  const root = parsed.body.firstElementChild;
+  if (!root) return false;
+  for (const child of Array.from(root.children)) {
+    if (isEmptyTableSpacerEl(child)) continue;
+    return child.tagName === "TABLE" && !child.classList.contains("gazette-header-box");
+  }
+  return false;
+}
+
+function blockEndsWithDataTable(html: string): boolean {
+  if (typeof window === "undefined" || !html.includes("<table")) return false;
+  const parsed = new DOMParser().parseFromString(`<div>${html}</div>`, "text/html");
+  const root = parsed.body.firstElementChild;
+  if (!root) return false;
+  const children = Array.from(root.children);
+  for (let i = children.length - 1; i >= 0; i--) {
+    if (isEmptyTableSpacerEl(children[i])) continue;
+    return (
+      children[i].tagName === "TABLE" &&
+      !children[i].classList.contains("gazette-header-box")
+    );
+  }
+  return false;
+}
+
+function mergeTablesAcrossBlockHtmls(
+  topHtml: string,
+  bottomHtml: string
+): { nextTopHtml: string; nextBottomHtml: string | null } | null {
+  if (typeof window === "undefined") return null;
+  const parser = new DOMParser();
+  const topDoc = parser.parseFromString(`<div>${topHtml}</div>`, "text/html");
+  const bottomDoc = parser.parseFromString(`<div>${bottomHtml}</div>`, "text/html");
+  const topRoot = topDoc.body.firstElementChild;
+  const bottomRoot = bottomDoc.body.firstElementChild;
+  if (!topRoot || !bottomRoot) return null;
+
+  const topChildren = Array.from(topRoot.children);
+  let topTable: HTMLTableElement | null = null;
+  const topTrailingSpacers: Element[] = [];
+  for (let i = topChildren.length - 1; i >= 0; i--) {
+    if (isEmptyTableSpacerEl(topChildren[i])) {
+      topTrailingSpacers.push(topChildren[i]);
+      continue;
+    }
+    if (
+      topChildren[i].tagName === "TABLE" &&
+      !topChildren[i].classList.contains("gazette-header-box")
+    ) {
+      topTable = topChildren[i] as HTMLTableElement;
+    }
+    break;
+  }
+
+  const bottomChildren = Array.from(bottomRoot.children);
+  let bottomTable: HTMLTableElement | null = null;
+  const bottomLeadingSpacers: Element[] = [];
+  for (let i = 0; i < bottomChildren.length; i++) {
+    if (isEmptyTableSpacerEl(bottomChildren[i])) {
+      bottomLeadingSpacers.push(bottomChildren[i]);
+      continue;
+    }
+    if (
+      bottomChildren[i].tagName === "TABLE" &&
+      !bottomChildren[i].classList.contains("gazette-header-box")
+    ) {
+      bottomTable = bottomChildren[i] as HTMLTableElement;
+    }
+    break;
+  }
+
+  if (!topTable || !bottomTable) return null;
+
+  const importedBottom = topDoc.importNode(bottomTable, true) as HTMLTableElement;
+  mergeAdjacentTables(topTable, importedBottom, topTrailingSpacers);
+  bottomLeadingSpacers.forEach((el) => el.remove());
+  bottomTable.remove();
+
+  const remainingPlain = (bottomRoot.textContent ?? "").replace(/\u00a0/g, "").trim();
+  const remainingHasMedia = Boolean(bottomRoot.querySelector("table, img"));
+  return {
+    nextTopHtml: topRoot.innerHTML,
+    nextBottomHtml: remainingPlain.length > 0 || remainingHasMedia ? bottomRoot.innerHTML : null,
+  };
+}
+
 function EditableActBlock({
   block,
+  fullBlockHtml,
   sliceStart,
   sliceEnd,
   sliceKind,
+  sliceParentChildIndex,
   isSelected,
   isHighlighted,
   isDragging,
   dropPosition,
   canMergeWithNext,
+  adjacentNextBlockStartsWithTable,
+  adjacentPrevBlockEndsWithTable,
   spellCheckEnabled,
   defaultLineHeight,
   defaultParaGapPx,
   zoom,
   onSelect,
   onChangeHtml,
+  onUpdateFullBlockHtml,
+  onMergeTableWithNextBlock,
+  onMergeTableWithPrevBlock,
   onResizeImage,
   onStretchTextBlock,
   onToggleSpanAll,
@@ -68,20 +241,27 @@ function EditableActBlock({
   onDragEndBlock,
 }: {
   block: DiagramadorBlock;
+  fullBlockHtml?: string;
   sliceStart?: number;
   sliceEnd?: number;
   sliceKind?: "children" | "list" | "table" | "para-head" | "para-tail";
+  sliceParentChildIndex?: number;
   isSelected: boolean;
   isHighlighted?: boolean;
   isDragging?: boolean;
   dropPosition?: "before" | "after" | null;
   canMergeWithNext?: boolean;
+  adjacentNextBlockStartsWithTable?: boolean;
+  adjacentPrevBlockEndsWithTable?: boolean;
   spellCheckEnabled: boolean;
   defaultLineHeight: number;
   defaultParaGapPx: number;
   zoom: number;
   onSelect: () => void;
   onChangeHtml: (nextHtml: string) => void;
+  onUpdateFullBlockHtml?: (nextFullHtml: string) => void;
+  onMergeTableWithNextBlock?: () => void;
+  onMergeTableWithPrevBlock?: () => void;
   onResizeImage: (widthPercent: number) => void;
   onStretchTextBlock: (patch: {
     customLineHeight?: number;
@@ -145,81 +325,63 @@ function EditableActBlock({
   } | null>(null);
   const activeTableCellRef = useRef<HTMLTableCellElement | null>(null);
 
-  const isEmptyTableSpacerEl = (el: Element): boolean => {
-    if (el.tagName === "BR") return true;
-    if (el.tagName === "P" || el.tagName === "DIV") {
-      if (el.querySelector("table, img")) return false;
-      const txt = (el.textContent ?? "").replace(/\u00a0/g, "").trim();
-      return txt.length === 0;
+  // Resolve o índice real desta tabela dentro de fullBlockHtml (suporta fatias de tabela e filhos)
+  const resolveTableFullChildIndex = (
+    container: HTMLElement,
+    table: HTMLTableElement
+  ): number | null => {
+    if (sliceParentChildIndex !== undefined) return sliceParentChildIndex;
+    const localIdx = Array.from(container.children).indexOf(table);
+    if (localIdx < 0) return null;
+    if (sliceStart !== undefined && sliceKind === "children") {
+      return sliceStart + localIdx;
     }
-    return false;
+    return localIdx;
   };
 
-  const findAdjacentMergeableTable = (
+  const inspectTableMergeCapability = (
+    container: HTMLElement,
     table: HTMLTableElement,
     direction: "next" | "prev"
-  ): { target: HTMLTableElement; spacers: Element[] } | null => {
-    const spacers: Element[] = [];
-    let cur: Element | null =
-      direction === "next" ? table.nextElementSibling : table.previousElementSibling;
-    while (cur) {
-      if (cur.tagName === "TABLE") {
-        if (cur.classList.contains("gazette-header-box")) return null;
-        return { target: cur as HTMLTableElement, spacers };
+  ): "local" | "full-html" | "adjacent-block" | null => {
+    if (findAdjacentMergeableTable(table, direction)) return "local";
+
+    const fullHtml = fullBlockHtml ?? block.html;
+    const fullIdx = resolveTableFullChildIndex(container, table);
+    if (fullIdx !== null && fullHtml) {
+      const parsed = new DOMParser().parseFromString(`<div>${fullHtml}</div>`, "text/html");
+      const root = parsed.body.firstElementChild;
+      const fullEl = root?.children[fullIdx] ?? null;
+      if (fullEl && fullEl.tagName === "TABLE") {
+        if (findAdjacentMergeableTable(fullEl, direction)) return "full-html";
+        // Se for a última (ou primeira) tabela não-vazia do bloco, pode unir com o bloco vizinho
+        if (direction === "next" && adjacentNextBlockStartsWithTable) {
+          let cur = fullEl.nextElementSibling;
+          let onlySpacersAfter = true;
+          while (cur) {
+            if (!isEmptyTableSpacerEl(cur)) {
+              onlySpacersAfter = false;
+              break;
+            }
+            cur = cur.nextElementSibling;
+          }
+          if (onlySpacersAfter) return "adjacent-block";
+        }
+        if (direction === "prev" && adjacentPrevBlockEndsWithTable) {
+          let cur = fullEl.previousElementSibling;
+          let onlySpacersBefore = true;
+          while (cur) {
+            if (!isEmptyTableSpacerEl(cur)) {
+              onlySpacersBefore = false;
+              break;
+            }
+            cur = cur.previousElementSibling;
+          }
+          if (onlySpacersBefore) return "adjacent-block";
+        }
       }
-      if (isEmptyTableSpacerEl(cur)) {
-        spacers.push(cur);
-        cur = direction === "next" ? cur.nextElementSibling : cur.previousElementSibling;
-        continue;
-      }
-      return null;
     }
     return null;
-  };
-
-  const mergeAdjacentTables = (
-    topTable: HTMLTableElement,
-    bottomTable: HTMLTableElement,
-    spacers: Element[]
-  ) => {
-    const topRows = Array.from(topTable.rows);
-    const bottomRows = Array.from(bottomTable.rows);
-    if (bottomRows.length === 0) {
-      spacers.forEach((el) => el.remove());
-      bottomTable.remove();
-      return;
-    }
-
-    // Detecta cabeçalho repetido na 1ª linha da tabela de baixo e descarta para não duplicar
-    let startIdx = 0;
-    if (topRows.length > 0 && bottomRows.length > 1) {
-      const topHeaderCells = Array.from(topRows[0].cells).map((c) =>
-        (c.textContent ?? "").replace(/\s+/g, " ").trim().toLowerCase()
-      );
-      const bottomFirstCells = Array.from(bottomRows[0].cells).map((c) =>
-        (c.textContent ?? "").replace(/\s+/g, " ").trim().toLowerCase()
-      );
-      if (
-        topHeaderCells.length > 0 &&
-        topHeaderCells.length === bottomFirstCells.length &&
-        topHeaderCells.some((t) => t.length > 0) &&
-        topHeaderCells.every((t, i) => t === bottomFirstCells[i])
-      ) {
-        startIdx = 1;
-      }
-    }
-
-    let targetBody = topTable.tBodies[topTable.tBodies.length - 1] ?? null;
-    if (!targetBody) {
-      targetBody = document.createElement("tbody");
-      topTable.appendChild(targetBody);
-    }
-
-    for (let i = startIdx; i < bottomRows.length; i++) {
-      targetBody.appendChild(bottomRows[i]);
-    }
-    spacers.forEach((el) => el.remove());
-    bottomTable.remove();
   };
 
   const updateActiveTableCellFromSelection = () => {
@@ -244,12 +406,14 @@ function EditableActBlock({
     ) {
       activeTableCellRef.current = cell;
       const boxRect = container.getBoundingClientRect();
+      const cellRect = cell.getBoundingClientRect();
       const tblRect = table.getBoundingClientRect();
       const scale = Math.max(0.25, zoom);
-      const top = Math.max(0, (tblRect.top - boxRect.top) / scale - 24);
+      // Posiciona logo acima da linha clicada (visível mesmo em tabelas enormes de 100+ linhas)
+      const top = Math.max(0, (cellRect.top - boxRect.top) / scale - 28);
       const left = Math.max(0, (tblRect.left - boxRect.left) / scale);
-      const canMergeDown = findAdjacentMergeableTable(table, "next") !== null;
-      const canMergeUp = findAdjacentMergeableTable(table, "prev") !== null;
+      const canMergeDown = inspectTableMergeCapability(container, table, "next") !== null;
+      const canMergeUp = inspectTableMergeCapability(container, table, "prev") !== null;
       setTableBarPos({ top, left, canMergeDown, canMergeUp });
     } else {
       activeTableCellRef.current = null;
@@ -331,15 +495,49 @@ function EditableActBlock({
           c.style.width = `${((vals[i] / sum) * 100).toFixed(2)}%`;
         });
       }
-    } else if (action === "merge-down") {
-      const found = findAdjacentMergeableTable(table, "next");
-      if (found) {
-        mergeAdjacentTables(table, found.target, found.spacers);
-      }
-    } else if (action === "merge-up") {
-      const found = findAdjacentMergeableTable(table, "prev");
-      if (found) {
-        mergeAdjacentTables(found.target, table, found.spacers);
+    } else if (action === "merge-down" || action === "merge-up") {
+      const dir = action === "merge-down" ? "next" : "prev";
+      const mode = inspectTableMergeCapability(container, table, dir);
+      if (mode === "local") {
+        const found = findAdjacentMergeableTable(table, dir);
+        if (found) {
+          if (dir === "next") {
+            mergeAdjacentTables(table, found.target, found.spacers);
+          } else {
+            mergeAdjacentTables(found.target, table, found.spacers);
+          }
+        }
+      } else if (mode === "full-html") {
+        const fullHtml = fullBlockHtml ?? block.html;
+        const fullIdx = resolveTableFullChildIndex(container, table);
+        if (fullIdx !== null && fullHtml && onUpdateFullBlockHtml) {
+          const parsed = new DOMParser().parseFromString(`<div>${fullHtml}</div>`, "text/html");
+          const root = parsed.body.firstElementChild;
+          const fullEl = root?.children[fullIdx] as HTMLTableElement | undefined;
+          if (fullEl && fullEl.tagName === "TABLE") {
+            const found = findAdjacentMergeableTable(fullEl, dir);
+            if (found) {
+              if (dir === "next") {
+                mergeAdjacentTables(fullEl, found.target, found.spacers);
+              } else {
+                mergeAdjacentTables(found.target, fullEl, found.spacers);
+              }
+              activeTableCellRef.current = null;
+              setTableBarPos(null);
+              onUpdateFullBlockHtml(root!.innerHTML);
+              return;
+            }
+          }
+        }
+      } else if (mode === "adjacent-block") {
+        activeTableCellRef.current = null;
+        setTableBarPos(null);
+        if (dir === "next") {
+          onMergeTableWithNextBlock?.();
+        } else {
+          onMergeTableWithPrevBlock?.();
+        }
+        return;
       }
     }
 
@@ -3609,13 +3807,29 @@ export function A4Preview({
                   ? { ...block, html: item.sliceHtml }
                   : block;
 
+              const blockIdxInDoc = blocks.findIndex((b) => b.id === block.id);
+              const prevBlockInDoc =
+                blockIdxInDoc > 0 ? blocks[blockIdxInDoc - 1] : null;
+              const nextBlockInDoc =
+                blockIdxInDoc >= 0 && blockIdxInDoc < blocks.length - 1
+                  ? blocks[blockIdxInDoc + 1]
+                  : null;
+              const adjacentNextBlockStartsWithTable =
+                nextBlockInDoc?.type === "act-content" &&
+                blockStartsWithDataTable(nextBlockInDoc.html);
+              const adjacentPrevBlockEndsWithTable =
+                prevBlockInDoc?.type === "act-content" &&
+                blockEndsWithDataTable(prevBlockInDoc.html);
+
               return (
                 <EditableActBlock
                   key={item.sliceKey}
                   block={effectiveBlock}
+                  fullBlockHtml={block.html}
                   sliceStart={item.sliceStart}
                   sliceEnd={item.sliceEnd}
                   sliceKind={item.sliceKind}
+                  sliceParentChildIndex={item.sliceParentChildIndex}
                   isSelected={isSelected}
                   isHighlighted={isHighlighted}
                   isDragging={draggingBlockId === block.id}
@@ -3623,6 +3837,8 @@ export function A4Preview({
                     dropTarget?.blockId === block.id ? dropTarget.position : null
                   }
                   canMergeWithNext={Boolean(mergeableBlockIds?.has(block.id))}
+                  adjacentNextBlockStartsWithTable={adjacentNextBlockStartsWithTable}
+                  adjacentPrevBlockEndsWithTable={adjacentPrevBlockEndsWithTable}
                   spellCheckEnabled={spellCheckEnabled}
                   defaultLineHeight={settings.lineHeight}
                   defaultParaGapPx={settings.paragraphSpacingPx}
@@ -3632,6 +3848,47 @@ export function A4Preview({
                   onDragOverBlock={(e) => handleDragOverForBlock(block.id, e)}
                   onDropOnBlock={(e) => handleDropForBlock(block.id, e)}
                   onDragEndBlock={handleDragEndForBlock}
+                  onUpdateFullBlockHtml={(nextFullHtml) =>
+                    onUpdateBlock(block.id, { html: nextFullHtml })
+                  }
+                  onMergeTableWithNextBlock={
+                    nextBlockInDoc && adjacentNextBlockStartsWithTable
+                      ? () => {
+                          const res = mergeTablesAcrossBlockHtmls(
+                            block.html,
+                            nextBlockInDoc.html
+                          );
+                          if (!res) return;
+                          onUpdateBlock(block.id, { html: res.nextTopHtml });
+                          if (res.nextBottomHtml !== null) {
+                            onUpdateBlock(nextBlockInDoc.id, {
+                              html: res.nextBottomHtml,
+                            });
+                          } else {
+                            onDeleteBlock(nextBlockInDoc.id);
+                          }
+                        }
+                      : undefined
+                  }
+                  onMergeTableWithPrevBlock={
+                    prevBlockInDoc && adjacentPrevBlockEndsWithTable
+                      ? () => {
+                          const res = mergeTablesAcrossBlockHtmls(
+                            prevBlockInDoc.html,
+                            block.html
+                          );
+                          if (!res) return;
+                          onUpdateBlock(prevBlockInDoc.id, {
+                            html: res.nextTopHtml,
+                          });
+                          if (res.nextBottomHtml !== null) {
+                            onUpdateBlock(block.id, { html: res.nextBottomHtml });
+                          } else {
+                            onDeleteBlock(block.id);
+                          }
+                        }
+                      : undefined
+                  }
                   onChangeHtml={(nextHtml) => {
                     if (
                       item.sliceStart !== undefined &&
