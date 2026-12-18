@@ -220,7 +220,9 @@ const DEMO_BI_EVENTS: TelemetryEventRecord[] = [
   },
 ];
 
-export async function GET() {
+export async function GET(request: Request) {
+  const url = new URL(request.url);
+  const period = url.searchParams.get("period") || "all";
   let dbEvents: TelemetryEventRecord[] = [];
   let source: "supabase" | "live-local" = "live-local";
 
@@ -318,9 +320,25 @@ export async function GET() {
   }
 
   const includesDemoBaseline = false;
-  const allEvents = realEvents.sort(
-    (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
-  );
+  const nowMs = Date.now();
+  const cutoffMs =
+    period === "24h"
+      ? nowMs - 24 * 60 * 60 * 1000
+      : period === "7d"
+      ? nowMs - 7 * 24 * 60 * 60 * 1000
+      : period === "30d"
+      ? nowMs - 30 * 24 * 60 * 60 * 1000
+      : 0;
+
+  const allEvents = realEvents
+    .filter((e) => {
+      if (cutoffMs === 0) return true;
+      const t = new Date(e.createdAt).getTime();
+      return Number.isFinite(t) && t >= cutoffMs;
+    })
+    .sort(
+      (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+    );
 
   const searchEvents = allEvents.filter((e) => e.kind === "search");
   const accessEvents = allEvents.filter((e) => e.kind === "access");
@@ -439,16 +457,91 @@ export async function GET() {
     termMap.set(key, cur);
   }
 
-  // Dispositivos e Navegadores
+  // Dispositivos, Navegadores, SO, Origens, Categorias, Timeline e Horários de Pico
   const deviceCount = new Map<string, number>();
   const browserCount = new Map<string, number>();
+  const osCount = new Map<string, number>();
+  const referrerCount = new Map<string, number>();
+  const categoryCount = new Map<string, number>();
+  const hourBuckets = Array.from({ length: 24 }, (_, hour) => ({
+    hour: `${String(hour).padStart(2, "0")}h`,
+    accesses: 0,
+    searches: 0,
+    total: 0,
+  }));
+  const dayMap = new Map<
+    string,
+    { date: string; label: string; accesses: number; searches: number; total: number }
+  >();
+
+  const normalizeReferrer = (raw?: string): string => {
+    const val = (raw || "").trim();
+    if (!val || /^acesso direto$|^direto$/i.test(val)) return "Acesso direto";
+    if (/google\./i.test(val)) return "Google";
+    if (/whatsapp|wa\.me/i.test(val)) return "WhatsApp";
+    if (/instagram|facebook|fb\./i.test(val)) return "Redes Sociais";
+    if (/itaguai\.rj\.gov\.br/i.test(val)) return "Portal Prefeitura";
+    if (/attos2\.vercel\.app|localhost/i.test(val)) return "Navegação interna";
+    try {
+      return new URL(val).hostname.replace(/^www\./, "");
+    } catch {
+      return val.slice(0, 32);
+    }
+  };
+
   for (const e of allEvents) {
-    deviceCount.set(e.deviceType, (deviceCount.get(e.deviceType) ?? 0) + 1);
-    browserCount.set(e.browser, (browserCount.get(e.browser) ?? 0) + 1);
+    deviceCount.set(e.deviceType || "Desktop", (deviceCount.get(e.deviceType || "Desktop") ?? 0) + 1);
+    browserCount.set(e.browser || "Outro", (browserCount.get(e.browser || "Outro") ?? 0) + 1);
+    osCount.set(e.os || "Outro", (osCount.get(e.os || "Outro") ?? 0) + 1);
+    const refLabel = normalizeReferrer(e.referrer);
+    referrerCount.set(refLabel, (referrerCount.get(refLabel) ?? 0) + 1);
+    if (e.kind === "search" && e.category && e.category !== "Todos") {
+      categoryCount.set(e.category, (categoryCount.get(e.category) ?? 0) + 1);
+    }
+
+    const dt = new Date(e.createdAt);
+    if (!Number.isNaN(dt.getTime())) {
+      const brDate = new Date(dt.getTime() - 3 * 60 * 60 * 1000);
+      const h = brDate.getUTCHours();
+      if (hourBuckets[h]) {
+        if (e.kind === "search") hourBuckets[h].searches += 1;
+        else hourBuckets[h].accesses += 1;
+        hourBuckets[h].total += 1;
+      }
+      const key = brDate.toISOString().slice(0, 10);
+      const label = `${key.slice(8, 10)}/${key.slice(5, 7)}`;
+      const curDay = dayMap.get(key) ?? {
+        date: key,
+        label,
+        accesses: 0,
+        searches: 0,
+        total: 0,
+      };
+      if (e.kind === "search") curDay.searches += 1;
+      else curDay.accesses += 1;
+      curDay.total += 1;
+      dayMap.set(key, curDay);
+    }
   }
+
+  const timeline = Array.from(dayMap.values())
+    .sort((a, b) => a.date.localeCompare(b.date))
+    .slice(-30);
+
+  const sortedTerms = Array.from(termMap.values())
+    .map((item) => ({
+      term: item.term,
+      category: item.category,
+      count: item.count,
+      avgResults: Math.round(item.totalResults / item.count),
+      zeroCount: item.zeroCount,
+    }))
+    .sort((a, b) => b.count - a.count);
 
   return NextResponse.json({
     source,
+    period,
+    lastUpdatedAt: new Date().toISOString(),
     realEventsCount: realEvents.length,
     includesDemoBaseline,
     kpis: {
@@ -457,8 +550,12 @@ export async function GET() {
       totalSearches: searchEvents.length,
       uniqueIps,
       uniqueCities,
+      uniqueRegions: regionMap.size,
+      uniqueEditionsViewed: editionMap.size,
       searchSuccessRate,
     },
+    timeline,
+    byHour: hourBuckets,
     byRegion: Array.from(regionMap.values()).sort((a, b) => b.total - a.total),
     byCity: Array.from(cityMap.values()).sort((a, b) => b.total - a.total),
     topEditions: Array.from(editionMap.values())
@@ -472,23 +569,24 @@ export async function GET() {
       }))
       .sort((a, b) => b.views - a.views)
       .slice(0, 10),
-    topSearchTerms: Array.from(termMap.values())
-      .map((item) => ({
-        term: item.term,
-        category: item.category,
-        count: item.count,
-        avgResults: Math.round(item.totalResults / item.count),
-        zeroCount: item.zeroCount,
-      }))
-      .sort((a, b) => b.count - a.count)
-      .slice(0, 15),
-    byDevice: Array.from(deviceCount.entries()).map(([name, value]) => ({
-      name,
-      value,
-    })),
+    topSearchTerms: sortedTerms.slice(0, 15),
+    zeroResultTerms: sortedTerms.filter((t) => t.zeroCount > 0).slice(0, 8),
+    byDevice: Array.from(deviceCount.entries())
+      .map(([name, value]) => ({ name, value }))
+      .sort((a, b) => b.value - a.value),
     byBrowser: Array.from(browserCount.entries())
       .map(([name, value]) => ({ name, value }))
       .sort((a, b) => b.value - a.value),
-    recentEvents: allEvents.slice(0, 60),
+    byOs: Array.from(osCount.entries())
+      .map(([name, value]) => ({ name, value }))
+      .sort((a, b) => b.value - a.value),
+    byReferrer: Array.from(referrerCount.entries())
+      .map(([name, value]) => ({ name, value }))
+      .sort((a, b) => b.value - a.value)
+      .slice(0, 8),
+    byCategory: Array.from(categoryCount.entries())
+      .map(([name, value]) => ({ name, value }))
+      .sort((a, b) => b.value - a.value),
+    recentEvents: allEvents.slice(0, 100),
   });
 }
