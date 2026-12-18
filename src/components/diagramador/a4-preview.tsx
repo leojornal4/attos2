@@ -281,10 +281,24 @@ function EditableActBlock({
   const boxRef = useRef<HTMLDivElement | null>(null);
   const initializedRef = useRef<boolean>(false);
   const lastHtmlRef = useRef<string>(block.html);
-  const isPdfBlock = block.html.includes("gazette-pdf-embed");
+  const isPurePdfHtml = (html: string): boolean => {
+    if (!html.includes("gazette-pdf-embed")) return false;
+    // Remove blocos de PDF embutido e verifica se sobrou texto ou tabela real no mesmo bloco
+    const stripped = html
+      .replace(/<div\b[^>]*class="[^"]*gazette-pdf-embed[^"]*"[^>]*>[\s\S]*?<\/div>/gi, "")
+      .replace(/<br\s*\/?>/gi, "")
+      .replace(/<[^>]+>/g, "")
+      .replace(/&nbsp;/gi, " ")
+      .trim();
+    return stripped.length === 0 && !/<table\b/i.test(html);
+  };
+  const isPdfBlock = isPurePdfHtml(block.html);
+  const isSliceOfLargerBlock =
+    sliceStart !== undefined || sliceEnd !== undefined || sliceParentChildIndex !== undefined;
   const isCalhau =
-    block.html.includes('data-pdf-name="Calhau') ||
-    block.html.includes("gazette-calhau-box");
+    isPdfBlock &&
+    (block.html.includes('data-pdf-name="Calhau') ||
+      block.html.includes("gazette-calhau-box"));
   const widthPct = block.imageWidthPercent ?? 100;
   const [draggingWidth, setDraggingWidth] = useState<number | null>(null);
   const [draggingCalhauMm, setDraggingCalhauMm] = useState<number | null>(null);
@@ -324,6 +338,32 @@ function EditableActBlock({
     canMergeUp: boolean;
   } | null>(null);
   const activeTableCellRef = useRef<HTMLTableCellElement | null>(null);
+  const activeInlineMediaRef = useRef<HTMLElement | null>(null);
+  const [inlineMediaBarPos, setInlineMediaBarPos] = useState<{
+    top: number;
+    left: number;
+  } | null>(null);
+
+  const clearInlineMediaSelection = () => {
+    if (activeInlineMediaRef.current) {
+      activeInlineMediaRef.current.style.outline = "";
+      activeInlineMediaRef.current.style.outlineOffset = "";
+      activeInlineMediaRef.current = null;
+    }
+    setInlineMediaBarPos(null);
+  };
+
+  const removeActiveInlineMedia = () => {
+    const mediaEl = activeInlineMediaRef.current;
+    const container = ref.current;
+    if (!mediaEl || !container || !container.contains(mediaEl)) return;
+    mediaEl.remove();
+    activeInlineMediaRef.current = null;
+    setInlineMediaBarPos(null);
+    const updated = container.innerHTML;
+    lastHtmlRef.current = updated;
+    onChangeHtml(updated);
+  };
 
   // Resolve o índice real desta tabela dentro de fullBlockHtml (suporta fatias de tabela e filhos)
   const resolveTableFullChildIndex = (
@@ -803,10 +843,15 @@ function EditableActBlock({
             type="button"
             onClick={(e) => {
               e.stopPropagation();
-              onDelete();
+              if (isSliceOfLargerBlock) {
+                lastHtmlRef.current = "";
+                onChangeHtml("");
+              } else {
+                onDelete();
+              }
             }}
             className="inline-flex items-center gap-0.5 rounded px-1 py-0.5 text-red-600 hover:bg-red-50"
-            title={isCalhau ? "Remover calhau" : "Remover esta página de PDF"}
+            title={isCalhau ? "Remover calhau" : "Remover somente esta página de PDF"}
           >
             <Trash2 className="h-3 w-3" />
             Remover
@@ -1435,6 +1480,27 @@ function EditableActBlock({
         </div>
       )}
 
+      {inlineMediaBarPos && (
+        <div
+          style={{ top: inlineMediaBarPos.top, left: inlineMediaBarPos.left }}
+          onMouseDown={(e) => e.preventDefault()}
+          className="absolute z-30 flex items-center gap-1 rounded-md border border-red-200 bg-white/95 px-1.5 py-0.5 text-[10px] font-semibold text-red-700 shadow-md backdrop-blur print:hidden"
+        >
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              removeActiveInlineMedia();
+            }}
+            className="inline-flex items-center gap-1 rounded bg-red-600 px-1.5 py-0.5 text-white transition hover:bg-red-700"
+            title="Excluir somente este PDF/imagem (mantém todo o texto ao redor)"
+          >
+            <Trash2 className="h-2.5 w-2.5" />
+            Excluir somente PDF
+          </button>
+        </div>
+      )}
+
       <div
         ref={ref}
         data-diagramador-block-id={block.id}
@@ -1449,8 +1515,30 @@ function EditableActBlock({
           onSelect();
           updateActiveTableCellFromSelection();
         }}
-        onClick={() => {
+        onClick={(e) => {
           onSelect();
+          const target = e.target as HTMLElement | null;
+          const container = ref.current;
+          const mediaEl =
+            (target?.closest(".gazette-pdf-embed") as HTMLElement | null) ??
+            (target?.tagName === "IMG" ? target : null);
+          if (mediaEl && container && container.contains(mediaEl)) {
+            e.stopPropagation();
+            clearInlineMediaSelection();
+            mediaEl.style.outline = "2px solid #2563eb";
+            mediaEl.style.outlineOffset = "2px";
+            activeInlineMediaRef.current = mediaEl;
+            const boxRect = container.getBoundingClientRect();
+            const mRect = mediaEl.getBoundingClientRect();
+            const scale = Math.max(0.25, zoom);
+            setInlineMediaBarPos({
+              top: Math.max(0, (mRect.top - boxRect.top) / scale + 6),
+              left: Math.max(0, (mRect.left - boxRect.left) / scale + 6),
+            });
+            setTableBarPos(null);
+            return;
+          }
+          clearInlineMediaSelection();
           updateActiveTableCellFromSelection();
         }}
         onKeyUp={updateActiveTableCellFromSelection}
@@ -1458,6 +1546,7 @@ function EditableActBlock({
           window.setTimeout(() => {
             if (document.activeElement !== ref.current) {
               setTableBarPos(null);
+              clearInlineMediaSelection();
             }
           }, 150);
         }}
@@ -1467,6 +1556,11 @@ function EditableActBlock({
           const root = ref.current;
           if (!root) return;
           if (e.key === "Backspace" || e.key === "Delete") {
+            if (activeInlineMediaRef.current && root.contains(activeInlineMediaRef.current)) {
+              e.preventDefault();
+              removeActiveInlineMedia();
+              return;
+            }
             if (isVisuallyEmpty(root.innerHTML)) {
               e.preventDefault();
               onDelete();
