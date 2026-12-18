@@ -108,6 +108,13 @@ export function SuperBlockEditorModal({
   onClose,
 }: SuperBlockEditorModalProps) {
   const editorRef = useRef<HTMLDivElement | null>(null);
+  const paperRef = useRef<HTMLDivElement | null>(null);
+  const selectedMediaRef = useRef<HTMLElement | null>(null);
+  const [selectedMediaBar, setSelectedMediaBar] = useState<{
+    top: number;
+    left: number;
+    label: string;
+  } | null>(null);
   const [draftHtml, setDraftHtml] = useState("");
   const [spanAllColumns, setSpanAllColumns] = useState(false);
   const [pageBreakBefore, setPageBreakBefore] = useState(false);
@@ -133,6 +140,8 @@ export function SuperBlockEditorModal({
     setPageBreakBefore(Boolean(block.pageBreakBefore));
     setShowFindBar(false);
     setShowSecretariaMenu(false);
+    selectedMediaRef.current = null;
+    setSelectedMediaBar(null);
     const timer = window.setTimeout(() => {
       const root = editorRef.current;
       if (!root) return;
@@ -192,11 +201,27 @@ export function SuperBlockEditorModal({
       const mod = e.ctrlKey || e.metaKey;
       if (e.key === "Escape") {
         e.preventDefault();
-        if (showFindBar) {
+        if (selectedMediaRef.current) {
+          selectedMediaRef.current.style.outline = "";
+          selectedMediaRef.current.style.outlineOffset = "";
+          selectedMediaRef.current = null;
+          setSelectedMediaBar(null);
+        } else if (showFindBar) {
           setShowFindBar(false);
         } else {
           onClose();
         }
+      } else if (
+        (e.key === "Delete" || e.key === "Backspace") &&
+        selectedMediaRef.current &&
+        editorRef.current?.contains(selectedMediaRef.current)
+      ) {
+        e.preventDefault();
+        selectedMediaRef.current.remove();
+        selectedMediaRef.current = null;
+        setSelectedMediaBar(null);
+        syncDraft();
+        showToast("PDF / imagem excluído com sucesso.");
       } else if (mod && e.key.toLowerCase() === "f") {
         e.preventDefault();
         setShowFindBar(true);
@@ -231,6 +256,12 @@ export function SuperBlockEditorModal({
     return (plain.match(new RegExp(escaped, "gi")) ?? []).length;
   }, [draftHtml, findQuery]);
 
+  const mediaCount = useMemo(() => {
+    const pdfMatches = draftHtml.match(/gazette-pdf-embed/g)?.length ?? 0;
+    const imgMatches = draftHtml.match(/<img\b/gi)?.length ?? 0;
+    return Math.max(pdfMatches, imgMatches);
+  }, [draftHtml]);
+
   if (!open || !block) return null;
 
   const syncDraft = () => {
@@ -238,7 +269,66 @@ export function SuperBlockEditorModal({
     setDraftHtml(editorRef.current.innerHTML);
   };
 
+  const clearSelectedMedia = () => {
+    if (selectedMediaRef.current) {
+      selectedMediaRef.current.style.outline = "";
+      selectedMediaRef.current.style.outlineOffset = "";
+      selectedMediaRef.current = null;
+    }
+    setSelectedMediaBar(null);
+  };
+
+  const selectMediaElement = (mediaEl: HTMLElement) => {
+    clearSelectedMedia();
+    const paper = paperRef.current;
+    if (!paper) return;
+    mediaEl.style.outline = "2px solid #2563eb";
+    mediaEl.style.outlineOffset = "2px";
+    selectedMediaRef.current = mediaEl;
+    const pRect = paper.getBoundingClientRect();
+    const mRect = mediaEl.getBoundingClientRect();
+    const label =
+      mediaEl.getAttribute("data-pdf-name") ||
+      mediaEl.querySelector("img")?.getAttribute("alt") ||
+      "PDF / Imagem";
+    setSelectedMediaBar({
+      top: Math.max(8, mRect.top - pRect.top + 8),
+      left: Math.max(8, mRect.right - pRect.left - 175),
+      label,
+    });
+  };
+
+  const handleRemoveSelectedOrSingleMedia = () => {
+    const root = editorRef.current;
+    if (!root) return;
+    if (selectedMediaRef.current && root.contains(selectedMediaRef.current)) {
+      selectedMediaRef.current.remove();
+      selectedMediaRef.current = null;
+      setSelectedMediaBar(null);
+      syncDraft();
+      showToast("PDF / imagem excluído com sucesso.");
+      return;
+    }
+    const mediaNodes = Array.from(
+      root.querySelectorAll<HTMLElement>(".gazette-pdf-embed, img")
+    ).filter((el) => !(el.tagName === "IMG" && el.closest(".gazette-pdf-embed")));
+    if (mediaNodes.length === 0) {
+      showToast("Nenhum PDF ou imagem encontrado neste bloco.");
+      return;
+    }
+    if (mediaNodes.length === 1) {
+      mediaNodes[0].remove();
+      syncDraft();
+      showToast("PDF / imagem excluído com sucesso.");
+      return;
+    }
+    selectMediaElement(mediaNodes[0]);
+    mediaNodes[0].scrollIntoView({ block: "center", behavior: "smooth" });
+    showToast("PDF selecionado! Clique em 'Excluir PDF selecionado' ou aperte Delete.");
+  };
+
   const handleSaveAndClose = () => {
+    clearSelectedMedia();
     const finalHtml = editorRef.current ? editorRef.current.innerHTML : draftHtml;
     onSave({
       html: finalHtml,
@@ -1284,6 +1374,20 @@ export function SuperBlockEditorModal({
               <Combine className="h-3 w-3" />
               Juntar tabela
             </button>
+            {mediaCount > 0 && (
+              <button
+                type="button"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={handleRemoveSelectedOrSingleMedia}
+                className="inline-flex items-center gap-0.5 rounded-lg border border-red-300 bg-red-50 px-2 py-1 text-[10.5px] font-semibold text-red-700 hover:bg-red-100"
+                title="Excluir PDF ou imagem embutido neste bloco (clique no PDF e aperte Delete ou use este botão)"
+              >
+                <Trash2 className="h-3 w-3" />
+                {selectedMediaBar
+                  ? "Excluir PDF selecionado"
+                  : `Excluir PDF${mediaCount > 1 ? ` (${mediaCount})` : ""}`}
+              </button>
+            )}
 
             <div className="mx-0.5 h-4 w-px bg-zinc-200" />
 
@@ -1380,7 +1484,8 @@ export function SuperBlockEditorModal({
         {/* FOLHA DE EDIÇÃO AMPLA E CONFORTÁVEL */}
         <div className="flex-1 overflow-y-auto bg-zinc-100/80 p-4 sm:p-6">
           <div
-            className={`mx-auto min-h-full rounded-xl border border-zinc-200/90 bg-white px-8 py-7 shadow-sm transition-all duration-150 ${
+            ref={paperRef}
+            className={`relative mx-auto min-h-full rounded-xl border border-zinc-200/90 bg-white px-8 py-7 shadow-sm transition-all duration-150 ${
               isFullscreen ? "max-w-[1160px]" : "max-w-[780px]"
             }`}
             style={{
@@ -1389,15 +1494,53 @@ export function SuperBlockEditorModal({
               lineHeight,
             }}
           >
+            {selectedMediaBar && (
+              <div
+                style={{ top: selectedMediaBar.top, left: selectedMediaBar.left }}
+                className="absolute z-30 flex items-center gap-1.5 rounded-lg border border-red-200 bg-white/95 px-2 py-1 text-[11px] font-semibold text-red-700 shadow-md backdrop-blur"
+              >
+                <button
+                  type="button"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={handleRemoveSelectedOrSingleMedia}
+                  className="inline-flex items-center gap-1 rounded bg-red-600 px-2 py-0.5 text-white transition hover:bg-red-700"
+                  title={`Excluir ${selectedMediaBar.label}`}
+                >
+                  <Trash2 className="h-3 w-3" />
+                  Excluir PDF / Imagem
+                </button>
+              </div>
+            )}
             <div
               ref={editorRef}
               contentEditable
               suppressContentEditableWarning
               lang="pt-BR"
               spellCheck
+              onClick={(e) => {
+                const target = e.target as HTMLElement | null;
+                const mediaEl =
+                  (target?.closest(".gazette-pdf-embed") as HTMLElement | null) ??
+                  (target?.tagName === "IMG" ? target : null);
+                if (mediaEl && editorRef.current?.contains(mediaEl)) {
+                  e.preventDefault();
+                  selectMediaElement(mediaEl);
+                } else {
+                  clearSelectedMedia();
+                }
+              }}
               onKeyDown={(e) => {
                 const root = editorRef.current;
                 if (!root || (e.key !== "Backspace" && e.key !== "Delete")) return;
+                if (selectedMediaRef.current && root.contains(selectedMediaRef.current)) {
+                  e.preventDefault();
+                  selectedMediaRef.current.remove();
+                  selectedMediaRef.current = null;
+                  setSelectedMediaBar(null);
+                  syncDraft();
+                  showToast("PDF / imagem excluído com sucesso.");
+                  return;
+                }
                 const sel = window.getSelection();
                 if (!sel || sel.rangeCount === 0 || !sel.isCollapsed) return;
                 let blockEl: Node | null = sel.anchorNode;
@@ -1409,6 +1552,32 @@ export function SuperBlockEditorModal({
                 } else {
                   while (blockEl && blockEl.parentNode !== root) {
                     blockEl = blockEl.parentNode;
+                  }
+                }
+                // Permite excluir PDF/imagem adjacente ao cursor com Backspace ou Delete
+                if (blockEl instanceof HTMLElement) {
+                  const nextEl = blockEl.nextElementSibling as HTMLElement | null;
+                  const prevEl = blockEl.previousElementSibling as HTMLElement | null;
+                  const isMediaEl = (el: HTMLElement | null) =>
+                    Boolean(el && (el.classList.contains("gazette-pdf-embed") || el.tagName === "IMG"));
+                  const isAtStart = sel.anchorOffset === 0;
+                  if (e.key === "Backspace" && isAtStart && isMediaEl(prevEl)) {
+                    e.preventDefault();
+                    prevEl!.remove();
+                    syncDraft();
+                    showToast("PDF / imagem excluído.");
+                    return;
+                  }
+                  if (
+                    e.key === "Delete" &&
+                    isMediaEl(nextEl) &&
+                    (blockEl.textContent ?? "").replace(/\u00a0/g, "").trim().length === 0
+                  ) {
+                    e.preventDefault();
+                    nextEl!.remove();
+                    syncDraft();
+                    showToast("PDF / imagem excluído.");
+                    return;
                   }
                 }
                 if (
