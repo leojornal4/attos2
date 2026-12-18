@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import {
   AlertTriangle,
@@ -95,6 +95,7 @@ export function GDriveImportPreview() {
   const [breadcrumbs, setBreadcrumbs] = useState<BreadcrumbEntry[]>([]);
   const [items, setItems] = useState<DriveItem[]>([]);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const cancelSyncRef = useRef<boolean>(false);
   const [importProgressState, setImportProgressState] = useState<{
     title: string;
     detail: string;
@@ -389,10 +390,12 @@ export function GDriveImportPreview() {
     setError(null);
 
     try {
+      cancelSyncRef.current = false;
       let completed = 0;
+      let failedCount = 0;
       const total = filesToImport.length;
       const startedAt = Date.now();
-      const CONCURRENCY = fastMode ? 6 : 3;
+      const CONCURRENCY = fastMode ? 6 : 2;
 
       const formatEta = (done: number, all: number) => {
         if (done <= 0 || done >= all) return done >= all ? "Concluído!" : "Calculando tempo...";
@@ -404,15 +407,22 @@ export function GDriveImportPreview() {
         return `~${m}m ${s}s restantes`;
       };
 
+      const updateStepDetail = (detail: string) => {
+        setImportProgressState((prev) =>
+          prev ? { ...prev, detail } : prev
+        );
+      };
+
       setImportProgress(`Iniciando sincronização de ${total} arquivo(s)...`);
       setImportProgressState({
         title: `Sincronizando 0 de ${total} edição(ões)`,
-        detail: filesToImport[0]?.name ?? "Preparando arquivos...",
+        detail: `Baixando ${filesToImport[0]?.name ?? "arquivos"} do Google Drive...`,
         percent: 4,
         etaLabel: "Calculando tempo...",
       });
 
       async function processSingleFile(file: DriveItem) {
+        if (cancelSyncRef.current) return;
         // URL permanente de miniatura do Drive (não expira como o thumbnailLink temporário)
         const permanentDriveCover = !isDemoMode
           ? getDrivePermanentThumbnailUrl(file.id)
@@ -425,14 +435,18 @@ export function GDriveImportPreview() {
         let entry: NewEditionInput;
 
         if (accessToken && !isDemoMode && !fastMode) {
+          updateStepDetail(`Baixando ${file.name} do Google Drive...`);
           const pdfFile = await downloadDrivePdfAsFile(
             accessToken,
             file.id,
             file.name
           );
+          if (cancelSyncRef.current) return;
+          updateStepDetail(`Extraindo texto das páginas de ${file.name}...`);
           const processed = await processPdfFile(pdfFile, {
             skipCoverRender: Boolean(permanentDriveCover),
           });
+          if (cancelSyncRef.current) return;
 
           const detectedOrg =
             processed.metadata.organizationName ?? organizationName;
@@ -487,6 +501,7 @@ export function GDriveImportPreview() {
         }
 
         // Salva imediatamente cada edição concluída para atualizar o status em tempo real
+        updateStepDetail(`Salvando ${file.name} no portal...`);
         await addEditionsBatch([entry]);
         completed += 1;
         setImportedIds((prev) =>
@@ -497,28 +512,50 @@ export function GDriveImportPreview() {
           `Concluído ${completed} de ${total}: ${file.name}`
         );
         setImportProgressState({
-          title: `Sincronizando ${completed} de ${total} edição(ões)`,
-          detail: file.name,
-          percent: Math.round((completed / total) * 100),
-          etaLabel: formatEta(completed, total),
+          title: `Sincronizando ${completed} de ${total} edição(ões)${
+            failedCount > 0 ? ` (${failedCount} erro(s))` : ""
+          }`,
+          detail: `Concluído: ${file.name}`,
+          percent: Math.round(((completed + failedCount) / total) * 100),
+          etaLabel: formatEta(completed + failedCount, total),
         });
       }
 
-      // Pool paralelo (3 simultâneos no modo completo, 6 no modo rápido)
+      // Pool paralelo (2 simultâneos no modo completo para não travar o navegador, 6 no modo rápido)
       const queue = [...filesToImport];
+      let lastFileError: string | null = null;
       const workers = Array.from(
         { length: Math.min(CONCURRENCY, queue.length) },
         async () => {
-          while (queue.length > 0) {
+          while (queue.length > 0 && !cancelSyncRef.current) {
             const next = queue.shift();
             if (next) {
-              await processSingleFile(next);
+              try {
+                await processSingleFile(next);
+              } catch (fileErr) {
+                failedCount += 1;
+                lastFileError =
+                  fileErr instanceof Error
+                    ? `${next.name}: ${fileErr.message}`
+                    : `Falha ao processar ${next.name}`;
+                setImportProgressState({
+                  title: `Sincronizando ${completed} de ${total} edição(ões) (${failedCount} erro(s))`,
+                  detail: lastFileError,
+                  percent: Math.round(((completed + failedCount) / total) * 100),
+                  etaLabel: formatEta(completed + failedCount, total),
+                });
+              }
             }
           }
         }
       );
 
       await Promise.all(workers);
+      if (lastFileError && failedCount > 0) {
+        setError(
+          `${completed} sincronizada(s), ${failedCount} falhou(aram). Último erro: ${lastFileError}`
+        );
+      }
     } catch (err) {
       setError(
         err instanceof Error
@@ -793,6 +830,17 @@ export function GDriveImportPreview() {
               <Badge variant="secondary" className="py-0 text-[10.5px] font-bold">
                 {importProgressState?.percent ?? 10}%
               </Badge>
+              {importing && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    cancelSyncRef.current = true;
+                  }}
+                  className="rounded-md border border-blue-200 bg-white px-2 py-0.5 text-[10.5px] font-semibold text-blue-800 hover:bg-blue-100"
+                >
+                  Cancelar
+                </button>
+              )}
             </div>
           </div>
           {importProgressState?.detail && (
