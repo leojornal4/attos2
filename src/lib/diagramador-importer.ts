@@ -199,6 +199,91 @@ export function smartFormatActHtml(rawHtml: string): string {
     }
   });
 
+  // 4. Une automaticamente tabelas de dados consecutivas com a mesma estrutura (mesmo nº de colunas),
+  // removendo linhas em branco intermediárias e cabeçalhos repetidos (ex.: tabelas quebradas por página no Word/PDF)
+  const getTableColCount = (tbl: HTMLTableElement): number => {
+    const firstRow = tbl.rows[0];
+    if (!firstRow) return 0;
+    let total = 0;
+    for (const cell of Array.from(firstRow.cells)) {
+      total += Math.max(1, cell.colSpan || 1);
+    }
+    return total;
+  };
+  const isEmptyGapEl = (el: Element): boolean => {
+    if (el.tagName === "BR") return true;
+    if (el.tagName === "P" || el.tagName === "DIV") {
+      if (el.querySelector("table, img")) return false;
+      return (el.textContent ?? "").replace(/\u00a0/g, "").trim().length === 0;
+    }
+    return false;
+  };
+
+  let curChild: Element | null = root.firstElementChild;
+  while (curChild) {
+    if (
+      curChild.tagName === "TABLE" &&
+      !curChild.classList.contains("gazette-header-box")
+    ) {
+      const topTable = curChild as HTMLTableElement;
+      const topCols = getTableColCount(topTable);
+      if (topCols >= 2) {
+        // Continua absorvendo quantas tabelas consecutivas iguais existirem logo abaixo
+        while (true) {
+          const spacers: Element[] = [];
+          let look: Element | null = topTable.nextElementSibling;
+          while (look && isEmptyGapEl(look)) {
+            spacers.push(look);
+            look = look.nextElementSibling;
+          }
+          if (
+            !look ||
+            look.tagName !== "TABLE" ||
+            look.classList.contains("gazette-header-box")
+          ) {
+            break;
+          }
+          const nextTable = look as HTMLTableElement;
+          if (getTableColCount(nextTable) !== topCols) {
+            break;
+          }
+
+          const topRows = Array.from(topTable.rows);
+          const nextRows = Array.from(nextTable.rows);
+          let startIdx = 0;
+          if (topRows.length > 0 && nextRows.length > 1) {
+            const topHdr = Array.from(topRows[0].cells).map((c) =>
+              (c.textContent ?? "").replace(/\s+/g, " ").trim().toLowerCase()
+            );
+            const nextHdr = Array.from(nextRows[0].cells).map((c) =>
+              (c.textContent ?? "").replace(/\s+/g, " ").trim().toLowerCase()
+            );
+            if (
+              topHdr.length > 0 &&
+              topHdr.length === nextHdr.length &&
+              topHdr.some((t) => t.length > 0) &&
+              topHdr.every((t, idx) => t === nextHdr[idx])
+            ) {
+              startIdx = 1;
+            }
+          }
+
+          let targetBody = topTable.tBodies[topTable.tBodies.length - 1] ?? null;
+          if (!targetBody) {
+            targetBody = topTable.ownerDocument.createElement("tbody");
+            topTable.appendChild(targetBody);
+          }
+          for (let r = startIdx; r < nextRows.length; r++) {
+            targetBody.appendChild(nextRows[r]);
+          }
+          spacers.forEach((s) => s.remove());
+          nextTable.remove();
+        }
+      }
+    }
+    curChild = curChild.nextElementSibling;
+  }
+
   return root.innerHTML;
 }
 
@@ -1289,6 +1374,91 @@ function normalizeActHtmlToGazetteStandard(html: string): string {
       });
     }
   });
+
+  // 4. Une automaticamente tabelas de dados consecutivas com a mesma estrutura (mesmo nº de colunas),
+  // removendo linhas em branco intermediárias e cabeçalhos repetidos (ex.: tabelas quebradas por página no Word/PDF)
+  const getTableColCount = (tbl: HTMLTableElement): number => {
+    const firstRow = tbl.rows[0];
+    if (!firstRow) return 0;
+    let total = 0;
+    for (const cell of Array.from(firstRow.cells)) {
+      total += Math.max(1, cell.colSpan || 1);
+    }
+    return total;
+  };
+  const isEmptyGapEl = (el: Element): boolean => {
+    if (el.tagName === "BR") return true;
+    if (el.tagName === "P" || el.tagName === "DIV") {
+      if (el.querySelector("table, img")) return false;
+      return (el.textContent ?? "").replace(/\u00a0/g, "").trim().length === 0;
+    }
+    return false;
+  };
+
+  let curChild: Element | null = root.firstElementChild;
+  while (curChild) {
+    if (
+      curChild.tagName === "TABLE" &&
+      !curChild.classList.contains("gazette-header-box")
+    ) {
+      const topTable = curChild as HTMLTableElement;
+      const topCols = getTableColCount(topTable);
+      if (topCols >= 2) {
+        // Continua absorvendo quantas tabelas consecutivas iguais existirem logo abaixo
+        while (true) {
+          const spacers: Element[] = [];
+          let look: Element | null = topTable.nextElementSibling;
+          while (look && isEmptyGapEl(look)) {
+            spacers.push(look);
+            look = look.nextElementSibling;
+          }
+          if (
+            !look ||
+            look.tagName !== "TABLE" ||
+            look.classList.contains("gazette-header-box")
+          ) {
+            break;
+          }
+          const nextTable = look as HTMLTableElement;
+          if (getTableColCount(nextTable) !== topCols) {
+            break;
+          }
+
+          const topRows = Array.from(topTable.rows);
+          const nextRows = Array.from(nextTable.rows);
+          let startIdx = 0;
+          if (topRows.length > 0 && nextRows.length > 1) {
+            const topHdr = Array.from(topRows[0].cells).map((c) =>
+              (c.textContent ?? "").replace(/\s+/g, " ").trim().toLowerCase()
+            );
+            const nextHdr = Array.from(nextRows[0].cells).map((c) =>
+              (c.textContent ?? "").replace(/\s+/g, " ").trim().toLowerCase()
+            );
+            if (
+              topHdr.length > 0 &&
+              topHdr.length === nextHdr.length &&
+              topHdr.some((t) => t.length > 0) &&
+              topHdr.every((t, idx) => t === nextHdr[idx])
+            ) {
+              startIdx = 1;
+            }
+          }
+
+          let targetBody = topTable.tBodies[topTable.tBodies.length - 1] ?? null;
+          if (!targetBody) {
+            targetBody = topTable.ownerDocument.createElement("tbody");
+            topTable.appendChild(targetBody);
+          }
+          for (let r = startIdx; r < nextRows.length; r++) {
+            targetBody.appendChild(nextRows[r]);
+          }
+          spacers.forEach((s) => s.remove());
+          nextTable.remove();
+        }
+      }
+    }
+    curChild = curChild.nextElementSibling;
+  }
 
   return root.innerHTML;
 }
