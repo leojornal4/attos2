@@ -5582,6 +5582,40 @@ export function EditionLayoutEditor() {
                   </div>
 
                   <div className="space-y-1">
+                    <span className="text-[11px] text-zinc-600">
+                      Posição do texto no cabeçalho superior
+                    </span>
+                    <div className="grid grid-cols-2 gap-1.5">
+                      {(
+                        [
+                          { value: "edges", label: "Nos cantos" },
+                          { value: "center-crest", label: "Próximo ao brasão" },
+                        ] as const
+                      ).map((opt) => {
+                        const active =
+                          (doc.settings.runningHeaderAlign ?? "edges") === opt.value;
+                        return (
+                          <button
+                            key={opt.value}
+                            type="button"
+                            onClick={() =>
+                              updateSettings({ runningHeaderAlign: opt.value })
+                            }
+                            className={cn(
+                              "tactile-press rounded-lg border py-1 text-[10.5px] font-semibold transition",
+                              active
+                                ? "border-primary bg-blue-50/80 text-primary"
+                                : "border-zinc-200 bg-white text-zinc-600 hover:bg-zinc-50"
+                            )}
+                          >
+                            {opt.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  <div className="space-y-1">
                     <div className="flex justify-between text-[11px] text-zinc-600">
                       <span>Subtítulo Estado/Prefeitura (Pág. 2)</span>
                       <span className="font-semibold text-zinc-800">
@@ -5605,17 +5639,59 @@ export function EditionLayoutEditor() {
                     <div className="flex justify-between text-[11px] text-zinc-600">
                       <span>Título JORNAL OFICIAL (Pág. 2)</span>
                       <span className="font-semibold text-zinc-800">
-                        {doc.settings.expedienteTitleSizePt ?? 34} pt
+                        {doc.settings.expedienteTitleSizePt ?? 56} pt
                       </span>
                     </div>
                     <input
                       type="range"
                       min={20}
-                      max={56}
+                      max={76}
                       step={1}
-                      value={doc.settings.expedienteTitleSizePt ?? 34}
+                      value={doc.settings.expedienteTitleSizePt ?? 56}
                       onChange={(e) =>
                         updateSettings({ expedienteTitleSizePt: Number(e.target.value) })
+                      }
+                      className="w-full accent-primary"
+                    />
+                  </div>
+
+                  <div className="space-y-1">
+                    <div className="flex justify-between text-[11px] text-zinc-600">
+                      <span>Espaço JORNAL [Brasão] OFICIAL</span>
+                      <span className="font-semibold text-zinc-800">
+                        {doc.settings.expedienteTitleGapPx ?? 16} px
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={4}
+                      max={44}
+                      step={2}
+                      value={doc.settings.expedienteTitleGapPx ?? 16}
+                      onChange={(e) =>
+                        updateSettings({ expedienteTitleGapPx: Number(e.target.value) })
+                      }
+                      className="w-full accent-primary"
+                    />
+                  </div>
+
+                  <div className="space-y-1">
+                    <div className="flex justify-between text-[11px] text-zinc-600">
+                      <span>Espaço entre letras (JORNAL OFICIAL)</span>
+                      <span className="font-semibold text-zinc-800">
+                        {(doc.settings.expedienteTitleTrackingEm ?? -0.02).toFixed(2)} em
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={-0.06}
+                      max={0.18}
+                      step={0.01}
+                      value={doc.settings.expedienteTitleTrackingEm ?? -0.02}
+                      onChange={(e) =>
+                        updateSettings({
+                          expedienteTitleTrackingEm: Number(e.target.value),
+                        })
                       }
                       className="w-full accent-primary"
                     />

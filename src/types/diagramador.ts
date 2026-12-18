@@ -62,8 +62,11 @@ export interface DiagramadorSettings {
   coverCrestSizeMm?: number;
   runningHeaderSizePt?: number;
   runningHeaderCrestPx?: number;
+  runningHeaderAlign?: "edges" | "center-crest";
   expedienteHeaderSizePt?: number;
   expedienteTitleSizePt?: number;
+  expedienteTitleGapPx?: number;
+  expedienteTitleTrackingEm?: number;
   expedienteCrestPx?: number;
   expedienteBodySizePt?: number;
 }

@@ -1680,15 +1680,20 @@ function RunningHeader({
     : `Edição nº ${metadata.editionNumber}`;
   const headerFontSize = settings.runningHeaderSizePt ?? 8.5;
   const headerCrestPx = settings.runningHeaderCrestPx ?? 20;
+  const headerAlign = settings.runningHeaderAlign ?? "edges";
 
   return (
     <div style={{ fontFamily: fontStack }} className="mb-2 select-none">
       <div className="h-[2.5px] w-full bg-black" />
       <div
         style={{ fontSize: `${headerFontSize}pt` }}
-        className="flex items-center justify-between gap-2 py-1 text-black"
+        className="grid grid-cols-[1fr_auto_1fr] items-center gap-3 py-1 text-black"
       >
-        <span className="truncate font-semibold">
+        <span
+          className={`truncate font-semibold ${
+            headerAlign === "center-crest" ? "text-right" : "text-left"
+          }`}
+        >
           {metadata.journalShortName} - {editionLabel}
         </span>
         <div className="flex shrink-0 items-center justify-center px-1">
@@ -1704,7 +1709,11 @@ function RunningHeader({
             <DefaultCrestSvg size={headerCrestPx} light={false} />
           )}
         </div>
-        <span className="truncate text-right font-medium">
+        <span
+          className={`truncate font-medium ${
+            headerAlign === "center-crest" ? "text-left" : "text-right"
+          }`}
+        >
           {metadata.yearLabel} - {metadata.dateLabel}
         </span>
       </div>
@@ -3191,10 +3200,16 @@ export function A4Preview({
           >
             {metadata.stateHeader}
           </p>
-          <div className="my-2 flex items-center justify-center gap-4 pb-1">
+          <div
+            style={{ gap: `${settings.expedienteTitleGapPx ?? 16}px` }}
+            className="my-2 flex items-center justify-center pb-1"
+          >
             <span
-              style={{ fontSize: `${settings.expedienteTitleSizePt ?? 34}pt` }}
-              className="font-black leading-none tracking-tight text-black"
+              style={{
+                fontSize: `${settings.expedienteTitleSizePt ?? 56}pt`,
+                letterSpacing: `${settings.expedienteTitleTrackingEm ?? -0.02}em`,
+              }}
+              className="font-black leading-none text-black"
             >
               JORNAL
             </span>
@@ -3207,14 +3222,17 @@ export function A4Preview({
                   height: `${settings.expedienteCrestPx ?? 56}px`,
                   width: `${settings.expedienteCrestPx ?? 56}px`,
                 }}
-                className="object-contain"
+                className="shrink-0 object-contain"
               />
             ) : (
               <DefaultCrestSvg size={settings.expedienteCrestPx ?? 56} light={false} />
             )}
             <span
-              style={{ fontSize: `${settings.expedienteTitleSizePt ?? 34}pt` }}
-              className="font-black leading-none tracking-tight text-black"
+              style={{
+                fontSize: `${settings.expedienteTitleSizePt ?? 56}pt`,
+                letterSpacing: `${settings.expedienteTitleTrackingEm ?? -0.02}em`,
+              }}
+              className="font-black leading-none text-black"
             >
               OFICIAL
             </span>
