@@ -121,6 +121,8 @@ export function PublicEditionsFeed({
   const [collapsedMonths, setCollapsedMonths] = useState<
     Record<string, boolean>
   >({});
+  const [editionNumberFilter, setEditionNumberFilter] = useState("");
+  const [exactDateFilter, setExactDateFilter] = useState("");
 
   useEffect(() => {
     const saved = window.localStorage.getItem(VIEW_STORAGE_KEY);
@@ -224,6 +226,28 @@ export function PublicEditionsFeed({
     return () => window.clearTimeout(timer);
   }, [query, categoryFilter, results.length]);
 
+  // Filtra também por Nº da Edição e Data exata da barra rápida
+  const filteredResults = useMemo(() => {
+    const numNeedle = editionNumberFilter.replace(/\D/g, "").trim();
+    const dateNeedle = exactDateFilter.trim();
+    if (!numNeedle && !dateNeedle) return results;
+
+    return results.filter((res) => {
+      if (numNeedle) {
+        const edDigits = (res.edition.editionNumber || "").replace(/\D/g, "");
+        const titleDigits = (res.edition.title || "").replace(/\D/g, "");
+        if (!edDigits.includes(numNeedle) && !titleDigits.includes(numNeedle)) {
+          return false;
+        }
+      }
+      if (dateNeedle) {
+        const edDate = (res.edition.publishedAt || "").slice(0, 10);
+        if (edDate !== dateNeedle) return false;
+      }
+      return true;
+    });
+  }, [results, editionNumberFilter, exactDateFilter]);
+
   // Agrupar resultados por Ano → Mês
   const groupedByYear = useMemo(() => {
     const yearMap = new Map<
@@ -231,7 +255,7 @@ export function PublicEditionsFeed({
       Map<string, { monthIndex: number; items: SearchEditionResult[] }>
     >();
 
-    for (const res of results) {
+    for (const res of filteredResults) {
       const { year, monthIndex, monthLabel } = getYearAndMonth(
         res.edition.publishedAt
       );
@@ -257,7 +281,7 @@ export function PublicEditionsFeed({
         const total = months.reduce((acc, m) => acc + m.items.length, 0);
         return { year, total, months };
       });
-  }, [results]);
+  }, [filteredResults]);
 
   function buildEditionHref(id: string, firstMatchPage?: number) {
     const params = new URLSearchParams();
@@ -329,6 +353,92 @@ export function PublicEditionsFeed({
                 <span className="h-1.5 w-1.5 rounded-full bg-primary" />
               )}
             </button>
+          </div>
+
+          {/* Barra intuitiva de Localização Rápida: Nº da Edição, Data exata, Ano, Mês e Última Edição */}
+          <div className="flex flex-wrap items-center justify-center gap-2 rounded-2xl border border-zinc-200/80 bg-zinc-50/80 px-3 py-2 text-left">
+            <label className="inline-flex h-8 items-center gap-1.5 rounded-xl border border-zinc-200 bg-white px-2.5 text-xs text-zinc-700 focus-within:border-primary focus-within:ring-2 focus-within:ring-primary/15">
+              <span className="font-semibold text-zinc-400">Edição nº</span>
+              <input
+                type="text"
+                inputMode="numeric"
+                value={editionNumberFilter}
+                onChange={(e) => setEditionNumberFilter(e.target.value)}
+                placeholder="Ex.: 1551"
+                aria-label="Procurar por número da edição"
+                className="w-20 bg-transparent text-xs font-semibold text-zinc-900 placeholder:font-normal placeholder:text-zinc-400 focus:outline-none"
+              />
+            </label>
+
+            <label className="inline-flex h-8 items-center gap-1.5 rounded-xl border border-zinc-200 bg-white px-2.5 text-xs text-zinc-700 focus-within:border-primary focus-within:ring-2 focus-within:ring-primary/15">
+              <span className="font-semibold text-zinc-400">Data</span>
+              <input
+                type="date"
+                value={exactDateFilter}
+                onChange={(e) => setExactDateFilter(e.target.value)}
+                aria-label="Procurar por data da edição"
+                className="bg-transparent text-xs font-medium text-zinc-800 focus:outline-none"
+              />
+            </label>
+
+            <select
+              value={yearFilter}
+              onChange={(e) => setYearFilter(e.target.value)}
+              aria-label="Filtrar por ano"
+              className="h-8 rounded-xl border border-zinc-200 bg-white px-2.5 text-xs font-medium text-zinc-800 focus:border-primary focus:outline-none"
+            >
+              <option value="all">Todos os anos</option>
+              {availableYears.map((y) => (
+                <option key={y} value={String(y)}>
+                  {y}
+                </option>
+              ))}
+            </select>
+
+            <select
+              value={monthFilter}
+              onChange={(e) => setMonthFilter(e.target.value)}
+              aria-label="Filtrar por mês"
+              className="h-8 rounded-xl border border-zinc-200 bg-white px-2.5 text-xs font-medium text-zinc-800 focus:border-primary focus:outline-none"
+            >
+              <option value="all">Todos os meses</option>
+              {MONTH_NAMES_PT.map((label, idx) => (
+                <option key={label} value={String(idx)}>
+                  {label.charAt(0) + label.slice(1).toLowerCase()}
+                </option>
+              ))}
+            </select>
+
+            {publishedEditions[0] && (
+              <Link
+                href={buildEditionHref(publishedEditions[0].id)}
+                className="tactile-press inline-flex h-8 items-center gap-1 rounded-xl border border-blue-200 bg-blue-50 px-3 text-xs font-semibold text-blue-700 transition hover:bg-blue-100"
+              >
+                Última (nº {publishedEditions[0].editionNumber})
+              </Link>
+            )}
+
+            {(editionNumberFilter ||
+              exactDateFilter ||
+              hasActiveAdvancedFilter ||
+              categoryFilter !== "Todos" ||
+              query) && (
+              <button
+                type="button"
+                onClick={() => {
+                  setEditionNumberFilter("");
+                  setExactDateFilter("");
+                  setYearFilter("all");
+                  setMonthFilter("all");
+                  setOrganizationFilter("all");
+                  setCategoryFilter("Todos");
+                  setQuery("");
+                }}
+                className="tactile-press inline-flex h-8 items-center rounded-xl px-2.5 text-xs font-semibold text-rose-600 hover:bg-rose-50"
+              >
+                Limpar ({filteredResults.length})
+              </button>
+            )}
           </div>
 
           {/* Gaveta limpa e expansível de Ano / Mês / Órgão / Mais categorias */}
