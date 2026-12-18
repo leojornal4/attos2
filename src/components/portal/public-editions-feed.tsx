@@ -201,6 +201,14 @@ export function PublicEditionsFeed({
     results,
   } = useDemoSearch(publishedEditions);
 
+  // Registra acesso real ao portal público (/jornais) para o BI
+  useEffect(() => {
+    trackAnalyticsEvent({
+      kind: "access",
+      path: "/jornais",
+    });
+  }, []);
+
   // Registra buscas reais com debounce (1.1s) para alimentar o BI
   useEffect(() => {
     const trimmed = query.trim();

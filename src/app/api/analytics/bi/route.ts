@@ -7,6 +7,7 @@ import {
   getInMemoryTelemetry,
   type TelemetryEventRecord,
 } from "@/lib/telemetry";
+import { readPersistedAnalyticsEvents } from "@/lib/analytics-store";
 
 // Dados demonstrativos de base para enriquecer o mapa e gráficos enquanto o volume real cresce
 const DEMO_BI_EVENTS: TelemetryEventRecord[] = [
@@ -301,12 +302,23 @@ export async function GET() {
     }
   }
 
+  const persistedEvents = await readPersistedAnalyticsEvents();
   const memoryEvents = getInMemoryTelemetry();
-  const realEvents = source === "supabase" ? dbEvents : memoryEvents;
-  const includesDemoBaseline = realEvents.length < 3;
-  const allEvents = (
-    includesDemoBaseline ? [...realEvents, ...DEMO_BI_EVENTS] : realEvents
-  ).sort(
+
+  // Mescla eventos reais de todas as fontes (SQL + Supabase Storage + memória), sem dados fictícios!
+  const dedupMap = new Map<string, TelemetryEventRecord>();
+  for (const ev of [...dbEvents, ...persistedEvents, ...memoryEvents]) {
+    if (!dedupMap.has(ev.id)) {
+      dedupMap.set(ev.id, ev);
+    }
+  }
+  const realEvents = Array.from(dedupMap.values());
+  if (persistedEvents.length > 0 && isAdminSupabaseConfigured()) {
+    source = "supabase";
+  }
+
+  const includesDemoBaseline = false;
+  const allEvents = realEvents.sort(
     (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
   );
 

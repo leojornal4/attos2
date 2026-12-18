@@ -298,6 +298,7 @@ export function BiDashboard() {
           <CardContent>
             <BrazilInteractiveMap
               cities={data.byCity}
+              regions={data.byRegion}
               selectedRegion={selectedRegion}
               onSelectRegion={setSelectedRegion}
             />

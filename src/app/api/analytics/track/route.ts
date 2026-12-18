@@ -9,6 +9,7 @@ import {
   pushInMemoryTelemetry,
   type TelemetryEventRecord,
 } from "@/lib/telemetry";
+import { appendPersistedAnalyticsEvent } from "@/lib/analytics-store";
 
 function isUuid(value?: string): boolean {
   if (!value) return false;
@@ -72,8 +73,9 @@ export async function POST(request: Request) {
       createdAt: new Date().toISOString(),
     };
 
-    // Mantém buffer em tempo real para visualização imediata
+    // Mantém buffer em tempo real + persiste no Supabase Storage (100% confiável na Vercel!)
     pushInMemoryTelemetry(record);
+    await appendPersistedAnalyticsEvent(record);
 
     // Persiste no Supabase se configurado e tabelas disponíveis
     if (isAdminSupabaseConfigured()) {
