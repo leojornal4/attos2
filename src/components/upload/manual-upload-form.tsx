@@ -58,8 +58,17 @@ export function ManualUploadForm() {
   const [submitting, setSubmitting] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
   const [createdEditions, setCreatedEditions] = useState<LocalEdition[]>([]);
+  const cancelUploadRef = useRef(false);
+
+  function handleCancelUpload() {
+    cancelUploadRef.current = true;
+    setSubmitting(false);
+    setQueue((prev) => prev.filter((item) => item.status !== "processing"));
+    setSubmitError("Envio cancelado pelo usuário.");
+  }
 
   async function enqueueFiles(fileList: FileList | File[]) {
+    cancelUploadRef.current = false;
     setLimitNotice(null);
     const incoming = Array.from(fileList).filter(
       (f) =>
@@ -102,8 +111,10 @@ export function ManualUploadForm() {
 
     // Processa capa, metadados da 1ª página e texto pesquisável de cada PDF
     for (const item of initialItems) {
+      if (cancelUploadRef.current) break;
       try {
         const result = await processPdfFile(item.file);
+        if (cancelUploadRef.current) break;
         if (result.metadata.organizationName) {
           setOrganizationName(result.metadata.organizationName);
         }
@@ -159,6 +170,7 @@ export function ManualUploadForm() {
     const readyItems = queue.filter((item) => item.status !== "processing");
     if (readyItems.length === 0) return;
 
+    cancelUploadRef.current = false;
     setSubmitting(true);
     setSubmitError(null);
     try {
@@ -182,9 +194,11 @@ export function ManualUploadForm() {
         }))
       );
 
+      if (cancelUploadRef.current) return;
       setCreatedEditions(created);
       setQueue([]);
     } catch (err) {
+      if (cancelUploadRef.current) return;
       setSubmitError(
         err instanceof Error
           ? err.message
@@ -446,6 +460,17 @@ export function ManualUploadForm() {
         </span>
 
         <div className="flex items-center gap-2">
+          {(submitting || isProcessingAny) && (
+            <Button
+              type="button"
+              variant="outline"
+              onClick={handleCancelUpload}
+              className="border-red-200 bg-red-50 text-red-700 hover:bg-red-100 hover:text-red-800"
+            >
+              <X className="h-3.5 w-3.5" />
+              Cancelar envio
+            </Button>
+          )}
           <Button
             type="button"
             variant="outline"

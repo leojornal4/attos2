@@ -491,6 +491,26 @@ export function EditionLayoutEditor() {
   } | null>(null);
   const externalDragDepthRef = useRef(0);
   const busyOpLockRef = useRef<boolean>(false);
+  const operationCancelRef = useRef<{
+    cancelled: boolean;
+    controller: AbortController | null;
+  }>({ cancelled: false, controller: null });
+
+  function cancelCurrentOperation() {
+    operationCancelRef.current.cancelled = true;
+    try {
+      operationCancelRef.current.controller?.abort();
+    } catch {
+      // ignora
+    }
+    operationCancelRef.current.controller = null;
+    busyOpLockRef.current = false;
+    setImportProgress(null);
+    setImporting(null);
+    setPublishingPortal(false);
+    setExportingFormat(null);
+    flashStatus("Envio / operação cancelada.");
+  }
 
   async function runWithProgress<T>(
     title: string,
@@ -502,6 +522,10 @@ export function EditionLayoutEditor() {
       return undefined;
     }
     busyOpLockRef.current = true;
+    operationCancelRef.current = {
+      cancelled: false,
+      controller: new AbortController(),
+    };
     let pct = 15;
     setImportProgress({
       title,
@@ -510,6 +534,7 @@ export function EditionLayoutEditor() {
       etaLabel: "Processando...",
     });
     const tick = window.setInterval(() => {
+      if (operationCancelRef.current.cancelled) return;
       pct = pct < 70 ? pct + 9 : pct < 92 ? pct + 3 : 92;
       setImportProgress((prev) =>
         prev
@@ -523,6 +548,9 @@ export function EditionLayoutEditor() {
     }, 650);
     try {
       const result = await work();
+      if (operationCancelRef.current.cancelled) {
+        return undefined;
+      }
       setImportProgress({
         title,
         detail: "Concluído!",
@@ -534,6 +562,7 @@ export function EditionLayoutEditor() {
     } finally {
       window.clearInterval(tick);
       busyOpLockRef.current = false;
+      operationCancelRef.current.controller = null;
       setImportProgress(null);
     }
   }
@@ -1505,6 +1534,10 @@ export function EditionLayoutEditor() {
     const effectiveMode = modeOverride ?? importMode;
     const fileList = Array.from(files);
     const startedAt = Date.now();
+    operationCancelRef.current = {
+      cancelled: false,
+      controller: new AbortController(),
+    };
     setImporting("embed-pdf");
     setImportProgress({
       title: `Inserindo ${fileList.length === 1 ? "PDF" : `${fileList.length} PDFs`} na coluna`,
@@ -1520,8 +1553,10 @@ export function EditionLayoutEditor() {
       let totalPages = 0;
 
       for (let i = 0; i < fileList.length; i++) {
+        if (operationCancelRef.current.cancelled) return;
         const file = fileList[i];
         const rendered = await renderPdfPagesAsImages(file, 2.0, (currPage, docPages) => {
+          if (operationCancelRef.current.cancelled) return;
           const fileFraction = (i + currPage / Math.max(1, docPages)) / fileList.length;
           setImportProgress({
             title: `Renderizando arquivo ${i + 1} de ${fileList.length}`,
@@ -1530,11 +1565,13 @@ export function EditionLayoutEditor() {
             etaLabel: formatEtaRemaining(Date.now() - startedAt, fileFraction),
           });
         });
+        if (operationCancelRef.current.cancelled) return;
         if (rendered.pageImages.length > 0) {
           renderedDocs.push(rendered);
           totalPages += rendered.pageImages.length;
         }
       }
+      if (operationCancelRef.current.cancelled) return;
 
       if (renderedDocs.length === 0) {
         flashStatus("Nenhuma página pôde ser renderizada dos PDFs selecionados.");
@@ -4236,6 +4273,15 @@ export function EditionLayoutEditor() {
                 {importProgress.etaLabel}
               </Badge>
               <Badge variant="secondary">{importProgress.percent}%</Badge>
+              <button
+                type="button"
+                onClick={cancelCurrentOperation}
+                className="inline-flex items-center gap-1 rounded-md border border-red-200 bg-red-50 px-2 py-0.5 text-[11px] font-semibold text-red-700 transition hover:bg-red-100"
+                title="Cancelar envio / operação em andamento"
+              >
+                <X className="h-3 w-3" />
+                Cancelar
+              </button>
             </div>
           </div>
           <Progress value={importProgress.percent} className="mt-2.5 h-2" />
@@ -6599,6 +6645,15 @@ export function EditionLayoutEditor() {
                     <Badge variant="secondary" className="py-0 text-[10px]">
                       {importProgress.percent}%
                     </Badge>
+                    <button
+                      type="button"
+                      onClick={cancelCurrentOperation}
+                      className="inline-flex items-center gap-0.5 rounded border border-red-200 bg-red-50 px-1.5 py-0.5 text-[10px] font-semibold text-red-700 transition hover:bg-red-100"
+                      title="Cancelar envio / operação em andamento"
+                    >
+                      <X className="h-2.5 w-2.5" />
+                      Cancelar
+                    </button>
                   </div>
                 </div>
                 <Progress value={importProgress.percent} className="mt-1.5 h-1.5" />
