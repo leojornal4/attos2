@@ -2049,9 +2049,11 @@ export function EditionLayoutEditor() {
     try {
       await runWithProgress(
         "Publicando edição no Portal (/jornais)",
-        "Gerando PDF vetorial e indexando páginas para busca pública...",
+        "Etapa 1/2: Gerando PDF vetorial e extraindo texto das páginas...",
         async () => {
           const { blob, fileName, pageCount, pagesText } = await buildVectorPdfBlobFromSheets(doc);
+          if (operationCancelRef.current.cancelled) return;
+
           const pdfFile = new File([blob], fileName, { type: "application/pdf" });
           const editionNum = doc.metadata.editionNumber.trim() || "S/N";
           const editionTypeSuffix = doc.metadata.editionType.trim()
@@ -2067,6 +2069,16 @@ export function EditionLayoutEditor() {
             bytes < 1024 * 1024
               ? `${Math.max(1, Math.round(bytes / 1024))} KB`
               : `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+
+          setImportProgress((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  detail: `Etapa 2/2: Enviando PDF (${formatBytesLabel(pdfFile.size)} · ${pageCount} págs.) para o Portal...`,
+                  percent: Math.max(prev.percent, 72),
+                }
+              : prev
+          );
 
           await addEditionsBatch([
             {
@@ -2086,6 +2098,7 @@ export function EditionLayoutEditor() {
             },
           ]);
 
+          if (operationCancelRef.current.cancelled) return;
           flashStatus(
             `Edição nº ${editionNum} publicada no Portal (/jornais) com ${pageCount} págs. indexadas para busca!`
           );
