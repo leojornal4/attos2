@@ -246,9 +246,18 @@ export async function processPdfFile(
   const arrayBuffer = await file.arrayBuffer();
   const pdfjsLib = await import("pdfjs-dist");
 
-  pdfjsLib.GlobalWorkerOptions.workerSrc = "/pdf.worker.min.mjs";
+  const origin = typeof window !== "undefined" ? window.location.origin : "";
+  pdfjsLib.GlobalWorkerOptions.workerSrc = `${origin}/pdf.worker.min.mjs`;
 
-  const loadingTask = pdfjsLib.getDocument({ data: arrayBuffer });
+  const loadingTask = pdfjsLib.getDocument({
+    data: arrayBuffer,
+    wasmUrl: `${origin}/pdfjs/wasm/`,
+    cMapUrl: `${origin}/pdfjs/cmaps/`,
+    cMapPacked: true,
+    standardFontDataUrl: `${origin}/pdfjs/standard_fonts/`,
+    iccUrl: `${origin}/pdfjs/iccs/`,
+    useSystemFonts: true,
+  });
   const pdf = await loadingTask.promise;
   const pageCount = pdf.numPages;
 
@@ -273,6 +282,7 @@ export async function processPdfFile(
           canvasContext: context,
           viewport,
           canvas,
+          annotationMode: pdfjsLib.AnnotationMode.ENABLE_FORMS,
         }).promise;
         coverDataUrl = canvas.toDataURL("image/jpeg", 0.78);
       }
