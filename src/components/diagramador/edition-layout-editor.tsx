@@ -754,6 +754,7 @@ export function EditionLayoutEditor() {
   const embedPdfInputRef = useRef<HTMLInputElement | null>(null);
   const calhauInputRef = useRef<HTMLInputElement | null>(null);
   const crestInputRef = useRef<HTMLInputElement | null>(null);
+  const projectBackupInputRef = useRef<HTMLInputElement | null>(null);
   const savedA4RangeRef = useRef<Range | null>(null);
   const savedA4ContainerRef = useRef<HTMLElement | null>(null);
   const lastLiveA4RangeRef = useRef<Range | null>(null);
@@ -847,15 +848,35 @@ export function EditionLayoutEditor() {
             ? directEls.indexOf(anchorEl as Element)
             : -1;
           const sliceStartRaw = blockContainer.getAttribute("data-slice-start");
+          const sliceKindAttr = blockContainer.getAttribute("data-slice-kind");
+          const parentChildIdxRaw = blockContainer.getAttribute("data-slice-parent-child-index");
           const sliceStart = sliceStartRaw !== null ? parseInt(sliceStartRaw, 10) : NaN;
+          const parentChildIdx = parentChildIdxRaw !== null ? parseInt(parentChildIdxRaw, 10) : NaN;
           if (idxInSlice >= 0) {
-            const absIdx = Number.isFinite(sliceStart) ? sliceStart + idxInSlice : idxInSlice;
-            const anchorText = (anchorEl?.textContent ?? "").replace(/\s+/g, " ").trim().slice(0, 80);
-            lastLiveA4CursorSnapRef.current = {
-              blockId: snapBlockId,
-              absoluteChildIndex: absIdx,
-              anchorText,
-            };
+            let absIdx: number;
+            if (
+              sliceKindAttr &&
+              sliceKindAttr !== "children" &&
+              Number.isFinite(parentChildIdx)
+            ) {
+              // Para fatias de tabela, lista ou parágrafo, sliceStart é índice de linha/item/palavra — não de filho!
+              absIdx = parentChildIdx;
+            } else if (!sliceKindAttr || sliceKindAttr === "children") {
+              absIdx = Number.isFinite(sliceStart) ? sliceStart + idxInSlice : idxInSlice;
+            } else {
+              absIdx = -1;
+            }
+            if (absIdx >= 0) {
+              const anchorText = (anchorEl?.textContent ?? "")
+                .replace(/\s+/g, " ")
+                .trim()
+                .slice(0, 80);
+              lastLiveA4CursorSnapRef.current = {
+                blockId: snapBlockId,
+                absoluteChildIndex: absIdx,
+                anchorText,
+              };
+            }
           }
         }
         // Procura o parágrafo ou célula mais próximo para leitura precisa de pt / entrelinha / margem
@@ -1037,6 +1058,69 @@ export function EditionLayoutEditor() {
       cancelled = true;
     };
   }, []);
+
+  async function handleExportAttosBackup() {
+    await persistCurrentProject(true);
+    const payload = {
+      format: "attos2-project",
+      version: 1,
+      exportedAt: new Date().toISOString(),
+      projectName,
+      doc,
+    };
+    const json = JSON.stringify(payload);
+    const blob = new Blob([json], { type: "application/octet-stream" });
+    const url = URL.createObjectURL(blob);
+    const safeName = (projectName || `Edicao_${doc.metadata.editionNumber || "sem_numero"}`)
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .replace(/[^a-zA-Z0-9_-]+/g, "_")
+      .replace(/^_+|_+$/g, "")
+      .slice(0, 60);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `${safeName || "edicao"}.attos`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
+    flashStatus(`Arquivo de segurança "${safeName || "edicao"}.attos" baixado no computador!`);
+  }
+
+  async function handleImportAttosBackup(files: FileList | null) {
+    const file = files?.[0];
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const parsed = JSON.parse(text) as {
+        format?: string;
+        projectName?: string;
+        doc?: DiagramadorDocument;
+      };
+      const importedDoc =
+        parsed?.doc && Array.isArray(parsed.doc.blocks)
+          ? parsed.doc
+          : Array.isArray((parsed as unknown as DiagramadorDocument)?.blocks)
+            ? (parsed as unknown as DiagramadorDocument)
+            : null;
+      if (!importedDoc) {
+        flashStatus("Arquivo inválido: selecione um arquivo .attos salvo pelo Diagramador.");
+        return;
+      }
+      setDoc(importedDoc);
+      if (parsed.projectName && typeof parsed.projectName === "string") {
+        setProjectName(parsed.projectName);
+      } else {
+        setProjectName(file.name.replace(/\.(attos|json)$/i, ""));
+      }
+      setSelectedBlockId(importedDoc.blocks[0]?.id ?? null);
+      flashStatus(
+        `Modelo "${file.name}" restaurado com sucesso (${importedDoc.blocks.length} blocos)!`
+      );
+    } catch {
+      flashStatus("Não foi possível ler o arquivo .attos. Verifique se o arquivo não está corrompido.");
+    }
+  }
 
   async function persistCurrentProject(silent = true) {
     if (!silent && busyOpLockRef.current) {
@@ -1334,8 +1418,15 @@ export function EditionLayoutEditor() {
     const sliceStartRaw = container.getAttribute("data-slice-start");
     const sliceEndRaw = container.getAttribute("data-slice-end");
     const sliceKind = container.getAttribute("data-slice-kind");
+    const parentChildIdxRaw = container.getAttribute("data-slice-parent-child-index");
     const sliceStart = sliceStartRaw !== null ? parseInt(sliceStartRaw, 10) : NaN;
     const sliceEnd = sliceEndRaw !== null ? parseInt(sliceEndRaw, 10) : NaN;
+    const parentChildIdx = parentChildIdxRaw !== null ? parseInt(parentChildIdxRaw, 10) : NaN;
+    const isSlicedContainer =
+      Number.isFinite(sliceStart) ||
+      Number.isFinite(sliceEnd) ||
+      Boolean(sliceKind) ||
+      Number.isFinite(parentChildIdx);
 
     if (
       Number.isFinite(sliceStart) &&
@@ -1360,6 +1451,39 @@ export function EditionLayoutEditor() {
           afterHtml: [sliceAfterHtml, suffixAfterSlice].filter(Boolean).join("\n"),
         };
       }
+    }
+
+    // Se for fatia de tabela, lista ou parágrafo (para-head/para-tail), divide no elemento pai dentro do HTML completo
+    // — NUNCA descarta o restante do bloco!
+    if (isSlicedContainer) {
+      const parser = new DOMParser();
+      const parsed = parser.parseFromString(`<div>${fullBlockHtml}</div>`, "text/html");
+      const root = parsed.body.firstElementChild;
+      if (root && root.children.length > 0 && Number.isFinite(parentChildIdx)) {
+        const fullChildren = Array.from(root.children);
+        const clampedIdx = Math.max(0, Math.min(parentChildIdx, fullChildren.length - 1));
+        return {
+          beforeHtml: fullChildren
+            .slice(0, clampedIdx + 1)
+            .map((el) => el.outerHTML)
+            .join("\n")
+            .trim(),
+          afterHtml: fullChildren
+            .slice(clampedIdx + 1)
+            .map((el) => el.outerHTML)
+            .join("\n")
+            .trim(),
+        };
+      }
+      // Fallback 100% seguro: nunca trunca o bloco inteiro para apenas uma fatia
+      return { beforeHtml: fullBlockHtml.trim(), afterHtml: "" };
+    }
+
+    // Trava extra de integridade: se por qualquer motivo a divisão perder conteúdo relevante do bloco original,
+    // preserva o bloco completo intacto e insere o novo conteúdo logo após ele.
+    const combinedLen = sliceBeforeHtml.length + sliceAfterHtml.length;
+    if (fullBlockHtml.trim().length > 200 && combinedLen < fullBlockHtml.trim().length * 0.75) {
+      return { beforeHtml: fullBlockHtml.trim(), afterHtml: "" };
     }
 
     return { beforeHtml: sliceBeforeHtml, afterHtml: sliceAfterHtml };
@@ -3824,6 +3948,17 @@ export function EditionLayoutEditor() {
         className="hidden"
         onChange={(e) => handleCrestUpload(e.target.files)}
       />
+      <input
+        ref={projectBackupInputRef}
+        type="file"
+        accept=".attos,.json,application/json"
+        hidden
+        className="hidden"
+        onChange={(e) => {
+          void handleImportAttosBackup(e.target.files);
+          e.target.value = "";
+        }}
+      />
 
       {/* Barra superior tátil com Gerenciador de Projetos + Auto-Save (recolhível e oculta na impressão) */}
       {topBarCollapsed ? (
@@ -3857,6 +3992,26 @@ export function EditionLayoutEditor() {
             >
               <Save className="h-3 w-3" />
               Salvar
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => void handleExportAttosBackup()}
+              className="tactile-press h-7 rounded-lg border-emerald-200 bg-emerald-50/70 px-2.5 text-[11px] text-emerald-700 hover:bg-emerald-100"
+              title="Baixar arquivo de segurança .attos no computador (para restaurar se acontecer algo no navegador)"
+            >
+              <FileDown className="h-3 w-3" />
+              Baixar .attos
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => projectBackupInputRef.current?.click()}
+              className="tactile-press h-7 rounded-lg px-2.5 text-[11px] text-zinc-700"
+              title="Enviar e restaurar um arquivo de modelo .attos salvo no computador"
+            >
+              <FileUp className="h-3 w-3" />
+              Abrir .attos
             </Button>
             <Button
               size="sm"
@@ -3941,6 +4096,26 @@ export function EditionLayoutEditor() {
               >
                 <Save className="h-3.5 w-3.5" />
                 Salvar
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => void handleExportAttosBackup()}
+                className="tactile-press h-8 rounded-xl border-emerald-200 bg-emerald-50/70 text-xs text-emerald-700 hover:bg-emerald-100"
+                title="Baixar arquivo de segurança .attos no computador (para restaurar se acontecer algo no navegador)"
+              >
+                <FileDown className="h-3.5 w-3.5" />
+                Baixar .attos
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => projectBackupInputRef.current?.click()}
+                className="tactile-press h-8 rounded-xl text-xs text-zinc-700"
+                title="Enviar e restaurar um arquivo de modelo .attos salvo no computador"
+              >
+                <FileUp className="h-3.5 w-3.5" />
+                Abrir .attos
               </Button>
               <Button
                 variant="ghost"

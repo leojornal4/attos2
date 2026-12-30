@@ -1950,6 +1950,9 @@ function EditableActBlock({
         data-slice-start={sliceStart !== undefined ? String(sliceStart) : undefined}
         data-slice-end={sliceEnd !== undefined ? String(sliceEnd) : undefined}
         data-slice-kind={sliceKind}
+        data-slice-parent-child-index={
+          sliceParentChildIndex !== undefined ? String(sliceParentChildIndex) : undefined
+        }
         lang="pt-BR"
         spellCheck={spellCheckEnabled}
         contentEditable
