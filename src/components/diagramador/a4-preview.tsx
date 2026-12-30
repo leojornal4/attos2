@@ -1390,16 +1390,23 @@ function EditableActBlock({
     const cellIdx = cells.indexOf(cell);
     if (cellIdx === -1 || cells.length < 2) return null;
 
+    // Calcula índice lógico da coluna considerando colSpan
+    let logicalStart = 0;
+    for (let i = 0; i < cellIdx; i++) {
+      logicalStart += cells[i].colSpan || 1;
+    }
+    const logicalEnd = logicalStart + (cell.colSpan || 1) - 1;
+
     const rect = cell.getBoundingClientRect();
     const threshold = 7;
 
     // Borda direita da célula (exceto última coluna)
     if (cellIdx < cells.length - 1 && Math.abs(rect.right - clientX) <= threshold) {
-      return { table, leftColIdx: cellIdx };
+      return { table, leftColIdx: logicalEnd };
     }
     // Borda esquerda da célula (exceto primeira coluna)
-    if (cellIdx > 0 && Math.abs(clientX - rect.left) <= threshold) {
-      return { table, leftColIdx: cellIdx - 1 };
+    if (logicalStart > 0 && Math.abs(clientX - rect.left) <= threshold) {
+      return { table, leftColIdx: logicalStart - 1 };
     }
     return null;
   };
@@ -1477,13 +1484,22 @@ function EditableActBlock({
     const tableRect = table.getBoundingClientRect();
     if (tableRect.width <= 0) return;
 
-    // Descobre o número de colunas e larguras iniciais reais em %
-    const sampleRow =
-      Array.from(table.rows).find((r) => r.cells.length > leftColIdx + 1) ??
-      table.rows[0];
-    if (!sampleRow) return;
-    const colCount = sampleRow.cells.length;
-    if (leftColIdx + 1 >= colCount) return;
+    // Descobre o número MÁXIMO real de colunas lógicas da tabela (evita comer colunas quando há células mescladas/colSpan)
+    const allTableRows = Array.from(table.rows);
+    if (allTableRows.length === 0) return;
+
+    let colCount = 0;
+    for (const r of allTableRows) {
+      let rowLogicalCols = 0;
+      for (const c of Array.from(r.cells)) {
+        rowLogicalCols += c.colSpan || 1;
+      }
+      if (rowLogicalCols > colCount) colCount = rowLogicalCols;
+    }
+    if (colCount < 2 || leftColIdx < 0 || leftColIdx + 1 >= colCount) return;
+
+    // Escolhe preferencialmente uma linha sem colSpan (com exatamente colCount células) para medir larguras reais
+    const fullRow = allTableRows.find((r) => r.cells.length === colCount) ?? null;
 
     // Garante <colgroup> com <col> em porcentagem para manter largura consistente em todas as linhas e páginas
     let colgroup = table.querySelector(":scope > colgroup");
@@ -1495,19 +1511,27 @@ function EditableActBlock({
     if (existingCols.length === colCount) {
       for (let i = 0; i < colCount; i++) {
         const w = parseFloat(existingCols[i].style.width);
-        if (Number.isFinite(w) && w > 0) {
+        if (Number.isFinite(w) && w >= 4) {
           initialPcts.push(w);
+        } else if (fullRow) {
+          const cRect = fullRow.cells[i].getBoundingClientRect();
+          initialPcts.push(Math.max(5, (cRect.width / tableRect.width) * 100));
         } else {
-          const cRect = sampleRow.cells[i].getBoundingClientRect();
-          initialPcts.push((cRect.width / tableRect.width) * 100);
+          initialPcts.push(100 / colCount);
         }
       }
     } else {
       if (colgroup) colgroup.remove();
       colgroup = document.createElement("colgroup");
       for (let i = 0; i < colCount; i++) {
-        const cRect = sampleRow.cells[i].getBoundingClientRect();
-        const pct = (cRect.width / tableRect.width) * 100;
+        let pct = 100 / colCount;
+        if (fullRow) {
+          const cRect = fullRow.cells[i].getBoundingClientRect();
+          const measured = (cRect.width / tableRect.width) * 100;
+          if (Number.isFinite(measured) && measured >= 4) {
+            pct = measured;
+          }
+        }
         initialPcts.push(pct);
         const col = document.createElement("col");
         col.style.width = `${pct.toFixed(2)}%`;
@@ -1516,7 +1540,7 @@ function EditableActBlock({
       table.insertBefore(colgroup, table.firstChild);
     }
 
-    // Normaliza soma para 100%
+    // Normaliza soma para 100% e trava a tabela em 100% da largura da coluna do jornal
     if (!colgroup) return;
     const sumPct = initialPcts.reduce((a, b) => a + b, 0) || 100;
     const normalized = initialPcts.map((p) => (p / sumPct) * 100);
@@ -1524,6 +1548,8 @@ function EditableActBlock({
     cols.forEach((col, i) => {
       col.style.width = `${normalized[i].toFixed(2)}%`;
     });
+    table.style.width = "100%";
+    table.style.tableLayout = "fixed";
 
     // Limpa larguras fixas inline antigas nas células para o <colgroup> mandar 100%
     table.querySelectorAll("td, th").forEach((c) => {
@@ -1752,7 +1778,7 @@ function EditableActBlock({
         <div
           style={{ top: `${tableBarPos.top}px`, left: `${tableBarPos.left}px` }}
           onMouseDown={(e) => e.preventDefault()}
-          className="absolute z-30 flex items-center gap-1 rounded-lg border border-zinc-200 bg-white/95 px-1.5 py-0.5 text-[10px] font-semibold text-zinc-700 shadow-md backdrop-blur print:hidden"
+          className="absolute z-30 flex w-max max-w-none items-center gap-0.5 whitespace-nowrap rounded-md border border-zinc-200 bg-white/95 px-1 py-0.5 text-[8.5px] font-semibold leading-none text-zinc-700 shadow-md backdrop-blur print:hidden"
         >
           <button
             type="button"
@@ -1760,11 +1786,11 @@ function EditableActBlock({
               e.stopPropagation();
               runTableMutation("del-row");
             }}
-            className="inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 text-rose-600 transition hover:bg-rose-50"
+            className="inline-flex shrink-0 items-center gap-0.5 whitespace-nowrap rounded px-1 py-0.5 text-rose-600 transition hover:bg-rose-50"
             title="Excluir a linha atual da tabela"
           >
-            <Trash2 className="h-2.5 w-2.5" />
-            Linha
+            <Trash2 className="h-2.5 w-2.5 shrink-0" />
+            Lin
           </button>
           <button
             type="button"
@@ -1772,24 +1798,24 @@ function EditableActBlock({
               e.stopPropagation();
               runTableMutation("del-col");
             }}
-            className="inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 text-rose-600 transition hover:bg-rose-50"
+            className="inline-flex shrink-0 items-center gap-0.5 whitespace-nowrap rounded px-1 py-0.5 text-rose-600 transition hover:bg-rose-50"
             title="Excluir a coluna atual da tabela"
           >
-            <Trash2 className="h-2.5 w-2.5" />
-            Coluna
+            <Trash2 className="h-2.5 w-2.5 shrink-0" />
+            Col
           </button>
-          <span className="h-3 w-px bg-zinc-200" />
+          <span className="h-2.5 w-px shrink-0 bg-zinc-200" />
           <button
             type="button"
             onClick={(e) => {
               e.stopPropagation();
               runTableMutation("add-row");
             }}
-            className="inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 text-blue-700 transition hover:bg-blue-50"
+            className="inline-flex shrink-0 items-center gap-0.5 whitespace-nowrap rounded px-1 py-0.5 text-blue-700 transition hover:bg-blue-50"
             title="Inserir nova linha abaixo"
           >
-            <Plus className="h-2.5 w-2.5" />
-            Linha
+            <Plus className="h-2.5 w-2.5 shrink-0" />
+            Lin
           </button>
           <button
             type="button"
@@ -1797,13 +1823,13 @@ function EditableActBlock({
               e.stopPropagation();
               runTableMutation("add-col");
             }}
-            className="inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 text-blue-700 transition hover:bg-blue-50"
+            className="inline-flex shrink-0 items-center gap-0.5 whitespace-nowrap rounded px-1 py-0.5 text-blue-700 transition hover:bg-blue-50"
             title="Inserir nova coluna à direita"
           >
-            <Plus className="h-2.5 w-2.5" />
-            Coluna
+            <Plus className="h-2.5 w-2.5 shrink-0" />
+            Col
           </button>
-          <span className="h-3 w-px bg-zinc-200" />
+          <span className="h-2.5 w-px shrink-0 bg-zinc-200" />
           <button
             type="button"
             onClick={(e) => {
@@ -1811,7 +1837,7 @@ function EditableActBlock({
               const tbl = activeTableCellRef.current?.closest("table") as HTMLTableElement | null;
               if (tbl) adjustTableUniformHeight(tbl, -2);
             }}
-            className="rounded px-1.5 py-0.5 text-zinc-700 transition hover:bg-zinc-100"
+            className="shrink-0 whitespace-nowrap rounded px-1 py-0.5 text-zinc-700 transition hover:bg-zinc-100"
             title="Diminuir altura de todas as linhas da tabela uniformemente"
           >
             ↕-
@@ -1823,14 +1849,14 @@ function EditableActBlock({
               const tbl = activeTableCellRef.current?.closest("table") as HTMLTableElement | null;
               if (tbl) adjustTableUniformHeight(tbl, 2);
             }}
-            className="rounded px-1.5 py-0.5 text-zinc-700 transition hover:bg-zinc-100"
+            className="shrink-0 whitespace-nowrap rounded px-1 py-0.5 text-zinc-700 transition hover:bg-zinc-100"
             title="Aumentar altura de todas as linhas da tabela uniformemente"
           >
             ↕+
           </button>
           {(tableBarPos.canMergeDown || tableBarPos.canMergeUp) && (
             <>
-              <span className="h-3 w-px bg-zinc-200" />
+              <span className="h-2.5 w-px shrink-0 bg-zinc-200" />
               {tableBarPos.canMergeDown && (
                 <button
                   type="button"
@@ -1838,11 +1864,11 @@ function EditableActBlock({
                     e.stopPropagation();
                     runTableMutation("merge-down");
                   }}
-                  className="inline-flex items-center gap-0.5 rounded bg-emerald-50 px-1.5 py-0.5 font-semibold text-emerald-700 transition hover:bg-emerald-100"
+                  className="inline-flex shrink-0 items-center gap-0.5 whitespace-nowrap rounded bg-emerald-50 px-1 py-0.5 font-semibold text-emerald-700 transition hover:bg-emerald-100"
                   title="Juntar com a tabela imediatamente abaixo (remove cabeçalho duplicado automaticamente)"
                 >
-                  <Combine className="h-2.5 w-2.5" />
-                  Juntar abaixo
+                  <Combine className="h-2.5 w-2.5 shrink-0" />
+                  Juntar ▼
                 </button>
               )}
               {tableBarPos.canMergeUp && (
@@ -1852,18 +1878,18 @@ function EditableActBlock({
                     e.stopPropagation();
                     runTableMutation("merge-up");
                   }}
-                  className="inline-flex items-center gap-0.5 rounded bg-emerald-50 px-1.5 py-0.5 font-semibold text-emerald-700 transition hover:bg-emerald-100"
+                  className="inline-flex shrink-0 items-center gap-0.5 whitespace-nowrap rounded bg-emerald-50 px-1 py-0.5 font-semibold text-emerald-700 transition hover:bg-emerald-100"
                   title="Juntar com a tabela imediatamente acima (remove cabeçalho duplicado automaticamente)"
                 >
-                  <Combine className="h-2.5 w-2.5" />
-                  Juntar acima
+                  <Combine className="h-2.5 w-2.5 shrink-0" />
+                  Juntar ▲
                 </button>
               )}
             </>
           )}
           {(tableBarPos.canSplitUp || tableBarPos.canSplitDown) && (
             <>
-              <span className="h-3 w-px bg-zinc-200" />
+              <span className="h-2.5 w-px shrink-0 bg-zinc-200" />
               {tableBarPos.canSplitUp && (
                 <button
                   type="button"
@@ -1871,11 +1897,11 @@ function EditableActBlock({
                     e.stopPropagation();
                     runTableMutation("split-up");
                   }}
-                  className="inline-flex items-center gap-0.5 rounded bg-amber-50 px-1.5 py-0.5 font-semibold text-amber-700 transition hover:bg-amber-100"
+                  className="inline-flex shrink-0 items-center gap-0.5 whitespace-nowrap rounded bg-amber-50 px-1 py-0.5 font-semibold text-amber-700 transition hover:bg-amber-100"
                   title="Separar esta tabela logo acima da linha clicada (cria duas tabelas independentes)"
                 >
-                  <Scissors className="h-2.5 w-2.5" />
-                  Separar acima
+                  <Scissors className="h-2.5 w-2.5 shrink-0" />
+                  Sep. ▲
                 </button>
               )}
               {tableBarPos.canSplitDown && (
@@ -1885,11 +1911,11 @@ function EditableActBlock({
                     e.stopPropagation();
                     runTableMutation("split-down");
                   }}
-                  className="inline-flex items-center gap-0.5 rounded bg-amber-50 px-1.5 py-0.5 font-semibold text-amber-700 transition hover:bg-amber-100"
+                  className="inline-flex shrink-0 items-center gap-0.5 whitespace-nowrap rounded bg-amber-50 px-1 py-0.5 font-semibold text-amber-700 transition hover:bg-amber-100"
                   title="Separar esta tabela logo abaixo da linha clicada (cria duas tabelas independentes)"
                 >
-                  <Scissors className="h-2.5 w-2.5" />
-                  Separar abaixo
+                  <Scissors className="h-2.5 w-2.5 shrink-0" />
+                  Sep. ▼
                 </button>
               )}
             </>
