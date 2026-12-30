@@ -287,7 +287,12 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
 
       {/* Área Principal */}
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="sticky top-0 z-20 flex h-14 items-center justify-between border-b border-border/80 bg-white/90 px-4 backdrop-blur-md sm:px-6 print:hidden">
+        <header
+          className={cn(
+            "sticky top-0 z-20 flex items-center justify-between border-b border-border/80 bg-white/90 backdrop-blur-md print:hidden",
+            isWideWorkspace ? "h-10 px-3 sm:px-4" : "h-14 px-4 sm:px-6"
+          )}
+        >
           <div className="flex items-center gap-2.5">
             <button
               type="button"
@@ -325,8 +330,10 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
 
         <main
           className={cn(
-            "mx-auto w-full flex-1 px-4 pb-24 pt-5 sm:px-6 lg:pb-8 print:max-w-none print:p-0",
-            isWideWorkspace ? "max-w-[1440px]" : "max-w-6xl"
+            "mx-auto w-full flex-1 print:max-w-none print:p-0",
+            isWideWorkspace
+              ? "max-w-[1600px] px-2 pb-16 pt-1.5 sm:px-3 lg:pb-3"
+              : "max-w-6xl px-4 pb-24 pt-5 sm:px-6 lg:pb-8"
           )}
         >
           <div className="animate-page-enter print:animate-none">{children}</div>

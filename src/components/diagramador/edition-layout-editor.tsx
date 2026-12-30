@@ -3714,13 +3714,14 @@ export function EditionLayoutEditor() {
   }
 
   return (
-    <div className="space-y-4 print:space-y-0">
-      {/* Inputs ocultos de arquivo */}
+    <div className="space-y-1.5 print:space-y-0">
+      {/* Inputs ocultos de arquivo (com atributo hidden para não gerar margem em space-y) */}
       <input
         ref={wordInputRef}
         type="file"
         accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
         multiple
+        hidden
         className="hidden"
         onChange={(e) => {
           queueFileInsertConfirmation("word", e.target.files);
@@ -3731,6 +3732,7 @@ export function EditionLayoutEditor() {
         ref={pdfInputRef}
         type="file"
         accept="application/pdf,.pdf,.ai,application/postscript"
+        hidden
         className="hidden"
         onChange={(e) => void handleImportPdf(e.target.files)}
       />
@@ -3739,6 +3741,7 @@ export function EditionLayoutEditor() {
         type="file"
         accept="application/pdf,.pdf,.ai,application/postscript"
         multiple
+        hidden
         className="hidden"
         onChange={(e) => {
           queueFileInsertConfirmation("pdf", e.target.files);
@@ -3749,6 +3752,7 @@ export function EditionLayoutEditor() {
         ref={calhauInputRef}
         type="file"
         accept="image/png,image/jpeg,image/webp"
+        hidden
         className="hidden"
         onChange={(e) => {
           queueFileInsertConfirmation("calhau", e.target.files);
@@ -3759,13 +3763,14 @@ export function EditionLayoutEditor() {
         ref={crestInputRef}
         type="file"
         accept="image/png,image/jpeg,image/svg+xml,image/webp"
+        hidden
         className="hidden"
         onChange={(e) => handleCrestUpload(e.target.files)}
       />
 
       {/* Barra superior tátil com Gerenciador de Projetos + Auto-Save (recolhível e oculta na impressão) */}
       {topBarCollapsed ? (
-        <Card className="flex flex-wrap items-center justify-between gap-2 px-3 py-1.5 print:hidden">
+        <Card className="flex flex-wrap items-center justify-between gap-2 px-3 py-1 print:hidden">
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-xs font-bold text-zinc-800">{projectName}</span>
             {saveState === "saving" && (
@@ -5923,9 +5928,9 @@ export function EditionLayoutEditor() {
         )}
 
         {/* Área da Prévia A4 ao vivo (Edição direta no clique!) */}
-        <div className="relative flex min-h-[75vh] min-w-0 flex-col rounded-2xl border border-zinc-200/80 bg-zinc-100/80 p-3 sm:p-4 print:block print:border-0 print:bg-white print:p-0">
+        <div className="relative flex min-h-[82vh] min-w-0 flex-col rounded-2xl border border-zinc-200/80 bg-zinc-100/80 p-2 print:block print:border-0 print:bg-white print:p-0">
           {/* Barra de Ferramentas estilo Word organizada em 2 linhas compactas (sem sobras em branco) */}
-          <div className="mb-3 rounded-2xl border border-zinc-200/90 bg-white/95 px-2.5 py-1.5 shadow-sm backdrop-blur-md print:hidden">
+          <div className="mb-1.5 rounded-xl border border-zinc-200/90 bg-white/95 px-2.5 py-1 shadow-sm backdrop-blur-md print:hidden">
             {/* LINHA 1: Ações, Fonte e Parágrafo & Espaçamento */}
             <div className="flex flex-wrap items-stretch gap-y-1.5">
               {/* GRUPO 1: HISTÓRICO / PAINEL */}
