@@ -38,6 +38,7 @@ import {
   Loader2,
   Maximize2,
   Minus,
+  Palette,
   PanelLeftClose,
   PanelLeftOpen,
   Pilcrow,
@@ -669,6 +670,62 @@ export function EditionLayoutEditor() {
   const [selectedBlockId, setSelectedBlockId] = useState<string | null>("blk-act-1");
   const [totalPagesCount, setTotalPagesCount] = useState<number>(3);
   const [activePageJump, setActivePageJump] = useState<number>(1);
+  const [activeTableState, setActiveTableState] = useState<{
+    active: boolean;
+    canMergeUp: boolean;
+    canMergeDown: boolean;
+    canSplitUp: boolean;
+    canSplitDown: boolean;
+  }>({
+    active: false,
+    canMergeUp: false,
+    canMergeDown: false,
+    canSplitUp: false,
+    canSplitDown: false,
+  });
+  const [tableInsertMenuOpen, setTableInsertMenuOpen] = useState(false);
+  const [tableColorMenuOpen, setTableColorMenuOpen] = useState(false);
+  const [tableGridHover, setTableGridHover] = useState<{ r: number; c: number }>({ r: 3, c: 3 });
+  const [tableColorScope, setTableColorScope] = useState<"cell" | "row">("cell");
+
+  useEffect(() => {
+    const onTableState = (ev: Event) => {
+      const detail = (
+        ev as CustomEvent<{
+          active: boolean;
+          canMergeUp: boolean;
+          canMergeDown: boolean;
+          canSplitUp: boolean;
+          canSplitDown: boolean;
+        }>
+      ).detail;
+      if (detail) setActiveTableState(detail);
+    };
+    window.addEventListener("diagramador-table-state", onTableState);
+    return () => window.removeEventListener("diagramador-table-state", onTableState);
+  }, []);
+
+  const dispatchRibbonTableAction = (action: string, payload?: Record<string, unknown>) => {
+    if (action === "insert-table") {
+      if (!selectedBlock || selectedBlock.type !== "act-content") {
+        flashStatus("Clique em um bloco de texto na página onde deseja inserir a tabela.");
+        return;
+      }
+      window.dispatchEvent(
+        new CustomEvent("diagramador-table-action", { detail: { action, payload } })
+      );
+      setTableInsertMenuOpen(false);
+      flashStatus(`Tabela ${payload?.rows ?? 3}×${payload?.cols ?? 3} inserida!`);
+      return;
+    }
+    if (!activeTableState.active) {
+      flashStatus("Clique dentro de uma célula de tabela primeiro para usar os controles de Tabela.");
+      return;
+    }
+    window.dispatchEvent(
+      new CustomEvent("diagramador-table-action", { detail: { action, payload } })
+    );
+  };
   const [blockPagesMap, setBlockPagesMap] = useState<Record<string, BlockPageSliceInfo[]>>({});
   const [zoom, setZoom] = useState<number>(0.72);
   const [pageViewMode, setPageViewMode] = useState<"single" | "spread">("single");
@@ -6525,6 +6582,407 @@ export function EditionLayoutEditor() {
                 </div>
                 <span className="mt-0.5 text-center text-[9px] font-semibold uppercase tracking-wider text-zinc-400">
                   Inserir
+                </span>
+              </div>
+
+              {/* GRUPO 5.5: TABELA (inserir, linhas, colunas, mesclar, cor/borda, altura, juntar e separar) */}
+              <div className="flex flex-col justify-between border-l border-zinc-200/80 pl-2.5 pr-2.5">
+                <div className="flex flex-wrap items-center gap-1">
+                  {/* Inserir Tabela (seletor visual estilo Word) */}
+                  <div className="relative">
+                    <button
+                      type="button"
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => {
+                        setTableColorMenuOpen(false);
+                        setTableInsertMenuOpen((v) => !v);
+                      }}
+                      className={cn(
+                        "inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-semibold transition",
+                        tableInsertMenuOpen
+                          ? "border-blue-600 bg-blue-600 text-white"
+                          : "border-blue-200 bg-blue-50/90 text-blue-700 hover:bg-blue-100"
+                      )}
+                      title="Inserir nova tabela no ponto clicado"
+                    >
+                      <Table2 className="h-3 w-3" />
+                      + Tabela
+                    </button>
+
+                    {tableInsertMenuOpen && (
+                      <div
+                        onMouseDown={(e) => e.preventDefault()}
+                        className="absolute left-0 top-full z-40 mt-1.5 w-52 rounded-xl border border-zinc-200 bg-white p-2.5 shadow-xl"
+                      >
+                        <div className="mb-1.5 flex items-center justify-between text-[10.5px] font-bold text-zinc-700">
+                          <span>Inserir Tabela</span>
+                          <span className="rounded bg-blue-50 px-1.5 py-0.5 text-blue-700 tabular-nums">
+                            {tableGridHover.r} × {tableGridHover.c}
+                          </span>
+                        </div>
+                        <div
+                          className="grid grid-cols-6 gap-1"
+                          onMouseLeave={() => setTableGridHover({ r: 3, c: 3 })}
+                        >
+                          {Array.from({ length: 6 }, (_, ri) =>
+                            Array.from({ length: 6 }, (_, ci) => {
+                              const r = ri + 1;
+                              const c = ci + 1;
+                              const lit = r <= tableGridHover.r && c <= tableGridHover.c;
+                              return (
+                                <button
+                                  key={`${r}-${c}`}
+                                  type="button"
+                                  onMouseEnter={() => setTableGridHover({ r, c })}
+                                  onClick={() =>
+                                    dispatchRibbonTableAction("insert-table", { rows: r, cols: c })
+                                  }
+                                  className={cn(
+                                    "h-5 w-full rounded border transition-colors",
+                                    lit
+                                      ? "border-blue-500 bg-blue-100"
+                                      : "border-zinc-200 bg-zinc-50 hover:border-blue-300"
+                                  )}
+                                  title={`Inserir tabela ${r} linhas × ${c} colunas`}
+                                />
+                              );
+                            })
+                          )}
+                        </div>
+                        <div className="mt-2 flex items-center justify-between gap-1 border-t border-zinc-100 pt-2">
+                          {[
+                            { label: "3×3", rows: 3, cols: 3 },
+                            { label: "4×5", rows: 5, cols: 4 },
+                            { label: "6×4", rows: 6, cols: 4 },
+                          ].map((preset) => (
+                            <button
+                              key={preset.label}
+                              type="button"
+                              onClick={() =>
+                                dispatchRibbonTableAction("insert-table", {
+                                  rows: preset.rows,
+                                  cols: preset.cols,
+                                })
+                              }
+                              className="flex-1 rounded-md border border-zinc-200 bg-zinc-50 py-1 text-[10px] font-semibold text-zinc-700 hover:bg-blue-50 hover:text-blue-700"
+                            >
+                              {preset.label}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Controles contextuais da tabela selecionada */}
+                  <div
+                    className={cn(
+                      "flex flex-wrap items-center gap-1 transition-opacity",
+                      activeTableState.active ? "opacity-100" : "opacity-55"
+                    )}
+                  >
+                    {/* Linhas */}
+                    <div
+                      className="inline-flex items-center rounded-lg border border-zinc-200 bg-zinc-50 p-0.5 text-[10.5px] font-semibold"
+                      title="Adicionar ou remover linha da tabela"
+                    >
+                      <button
+                        type="button"
+                        disabled={!activeTableState.active}
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={() => dispatchRibbonTableAction("add-row")}
+                        className="rounded px-1.5 py-0.5 text-zinc-700 transition hover:bg-white disabled:cursor-not-allowed"
+                        title="Inserir nova linha abaixo"
+                      >
+                        +Lin
+                      </button>
+                      <button
+                        type="button"
+                        disabled={!activeTableState.active}
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={() => dispatchRibbonTableAction("del-row")}
+                        className="rounded px-1.5 py-0.5 text-red-600 transition hover:bg-red-50 disabled:cursor-not-allowed"
+                        title="Excluir linha clicada"
+                      >
+                        −Lin
+                      </button>
+                    </div>
+
+                    {/* Colunas */}
+                    <div
+                      className="inline-flex items-center rounded-lg border border-zinc-200 bg-zinc-50 p-0.5 text-[10.5px] font-semibold"
+                      title="Adicionar ou remover coluna da tabela"
+                    >
+                      <button
+                        type="button"
+                        disabled={!activeTableState.active}
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={() => dispatchRibbonTableAction("add-col")}
+                        className="rounded px-1.5 py-0.5 text-zinc-700 transition hover:bg-white disabled:cursor-not-allowed"
+                        title="Inserir nova coluna à direita"
+                      >
+                        +Col
+                      </button>
+                      <button
+                        type="button"
+                        disabled={!activeTableState.active}
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={() => dispatchRibbonTableAction("del-col")}
+                        className="rounded px-1.5 py-0.5 text-red-600 transition hover:bg-red-50 disabled:cursor-not-allowed"
+                        title="Excluir coluna clicada"
+                      >
+                        −Col
+                      </button>
+                    </div>
+
+                    {/* Mesclar / Dividir células */}
+                    <div
+                      className="inline-flex items-center rounded-lg border border-indigo-200 bg-indigo-50/70 p-0.5 text-[10.5px] font-semibold text-indigo-700"
+                      title="Mesclar célula com a da direita/abaixo ou dividir célula mesclada"
+                    >
+                      <button
+                        type="button"
+                        disabled={!activeTableState.active}
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={() => dispatchRibbonTableAction("merge-right")}
+                        className="rounded px-1.5 py-0.5 transition hover:bg-indigo-100 disabled:cursor-not-allowed"
+                        title="Mesclar com a célula à direita (colSpan)"
+                      >
+                        Mesclar→
+                      </button>
+                      <button
+                        type="button"
+                        disabled={!activeTableState.active}
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={() => dispatchRibbonTableAction("merge-down-cell")}
+                        className="rounded px-1.5 py-0.5 transition hover:bg-indigo-100 disabled:cursor-not-allowed"
+                        title="Mesclar com a célula abaixo (rowSpan)"
+                      >
+                        Mesclar↓
+                      </button>
+                      <button
+                        type="button"
+                        disabled={!activeTableState.active}
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={() => dispatchRibbonTableAction("unmerge-cell")}
+                        className="rounded px-1.5 py-0.5 text-zinc-700 transition hover:bg-white disabled:cursor-not-allowed"
+                        title="Dividir célula mesclada de volta em células individuais"
+                      >
+                        Dividir
+                      </button>
+                    </div>
+
+                    {/* Cor de fundo & Borda */}
+                    <div className="relative">
+                      <button
+                        type="button"
+                        disabled={!activeTableState.active}
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={() => {
+                          setTableInsertMenuOpen(false);
+                          setTableColorMenuOpen((v) => !v);
+                        }}
+                        className={cn(
+                          "inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[10.5px] font-semibold transition disabled:cursor-not-allowed",
+                          tableColorMenuOpen
+                            ? "border-violet-600 bg-violet-600 text-white"
+                            : "border-zinc-200 bg-zinc-50 text-zinc-700 hover:bg-zinc-100"
+                        )}
+                        title="Cor de fundo da célula/linha e estilo de borda da tabela"
+                      >
+                        <Palette className="h-3 w-3" />
+                        Cor
+                      </button>
+
+                      {tableColorMenuOpen && (
+                        <div
+                          onMouseDown={(e) => e.preventDefault()}
+                          className="absolute right-0 top-full z-40 mt-1.5 w-60 rounded-xl border border-zinc-200 bg-white p-3 shadow-xl space-y-2.5"
+                        >
+                          <div className="flex items-center justify-between">
+                            <span className="text-[10.5px] font-bold text-zinc-700">
+                              Aplicar cor em:
+                            </span>
+                            <div className="inline-flex rounded-lg bg-zinc-100 p-0.5 text-[10px] font-semibold">
+                              <button
+                                type="button"
+                                onClick={() => setTableColorScope("cell")}
+                                className={cn(
+                                  "rounded-md px-2 py-0.5 transition",
+                                  tableColorScope === "cell"
+                                    ? "bg-white text-zinc-900 shadow-xs"
+                                    : "text-zinc-500"
+                                )}
+                              >
+                                Célula
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setTableColorScope("row")}
+                                className={cn(
+                                  "rounded-md px-2 py-0.5 transition",
+                                  tableColorScope === "row"
+                                    ? "bg-white text-zinc-900 shadow-xs"
+                                    : "text-zinc-500"
+                                )}
+                              >
+                                Linha
+                              </button>
+                            </div>
+                          </div>
+
+                          <div className="grid grid-cols-4 gap-1.5">
+                            {[
+                              { label: "Sem cor", bg: "", text: "" },
+                              { label: "Cinza claro", bg: "#f1f5f9", text: "#0f172a" },
+                              { label: "Cinza médio", bg: "#e2e8f0", text: "#0f172a" },
+                              { label: "Azul claro", bg: "#dbeafe", text: "#1e3a8a" },
+                              { label: "Azul oficial", bg: "#1e3a8a", text: "#ffffff" },
+                              { label: "Verde suave", bg: "#dcfce7", text: "#14532d" },
+                              { label: "Amarelo", bg: "#fef9c3", text: "#713f12" },
+                              { label: "Rosa suave", bg: "#fee2e2", text: "#7f1d1d" },
+                            ].map((swatch) => (
+                              <button
+                                key={swatch.label}
+                                type="button"
+                                onClick={() => {
+                                  dispatchRibbonTableAction("cell-bg", {
+                                    bg: swatch.bg,
+                                    textColor: swatch.text,
+                                    scope: tableColorScope,
+                                  });
+                                  setTableColorMenuOpen(false);
+                                }}
+                                className="flex flex-col items-center gap-0.5 rounded-lg border border-zinc-200 p-1 hover:border-blue-400"
+                                title={swatch.label}
+                              >
+                                <span
+                                  className="h-4 w-full rounded border border-zinc-300/70"
+                                  style={{ backgroundColor: swatch.bg || "#ffffff" }}
+                                />
+                                <span className="text-[9px] font-medium text-zinc-600 truncate w-full text-center">
+                                  {swatch.label}
+                                </span>
+                              </button>
+                            ))}
+                          </div>
+
+                          <div className="border-t border-zinc-100 pt-2">
+                            <span className="mb-1.5 block text-[10px] font-bold uppercase tracking-wider text-zinc-400">
+                              Borda da Tabela
+                            </span>
+                            <div className="grid grid-cols-3 gap-1">
+                              {[
+                                { label: "Padrão", style: "solid" },
+                                { label: "Suave", style: "light" },
+                                { label: "Sem borda", style: "none" },
+                              ].map((b) => (
+                                <button
+                                  key={b.style}
+                                  type="button"
+                                  onClick={() => {
+                                    dispatchRibbonTableAction("table-border", { style: b.style });
+                                    setTableColorMenuOpen(false);
+                                  }}
+                                  className="rounded-md border border-zinc-200 bg-zinc-50 py-1 text-[10px] font-semibold text-zinc-700 hover:bg-blue-50 hover:text-blue-700"
+                                >
+                                  {b.label}
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Altura uniforme */}
+                    <div
+                      className="inline-flex items-center rounded-lg border border-zinc-200 bg-zinc-50 p-0.5 text-[10.5px] font-semibold"
+                      title="Ajustar altura de todas as linhas da tabela uniformemente"
+                    >
+                      <button
+                        type="button"
+                        disabled={!activeTableState.active}
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={() => dispatchRibbonTableAction("height-down")}
+                        className="rounded px-1.5 py-0.5 text-zinc-700 transition hover:bg-white disabled:cursor-not-allowed"
+                        title="Diminuir altura das linhas"
+                      >
+                        ↕−
+                      </button>
+                      <button
+                        type="button"
+                        disabled={!activeTableState.active}
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={() => dispatchRibbonTableAction("height-up")}
+                        className="rounded px-1.5 py-0.5 text-zinc-700 transition hover:bg-white disabled:cursor-not-allowed"
+                        title="Aumentar altura das linhas"
+                      >
+                        ↕+
+                      </button>
+                    </div>
+
+                    {/* Juntar tabela acima / abaixo */}
+                    <div
+                      className="inline-flex items-center rounded-lg border border-emerald-200 bg-emerald-50/70 p-0.5 text-[10.5px] font-semibold text-emerald-700"
+                      title="Juntar com a tabela imediatamente acima ou abaixo"
+                    >
+                      <button
+                        type="button"
+                        disabled={!activeTableState.active || !activeTableState.canMergeUp}
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={() => dispatchRibbonTableAction("merge-up")}
+                        className="inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 transition hover:bg-emerald-100 disabled:cursor-not-allowed disabled:opacity-35"
+                        title="Juntar com a tabela imediatamente acima"
+                      >
+                        <Combine className="h-3 w-3" />
+                        ▲
+                      </button>
+                      <button
+                        type="button"
+                        disabled={!activeTableState.active || !activeTableState.canMergeDown}
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={() => dispatchRibbonTableAction("merge-down")}
+                        className="inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 transition hover:bg-emerald-100 disabled:cursor-not-allowed disabled:opacity-35"
+                        title="Juntar com a tabela imediatamente abaixo"
+                      >
+                        <Combine className="h-3 w-3" />
+                        ▼
+                      </button>
+                    </div>
+
+                    {/* Separar tabela acima / abaixo */}
+                    <div
+                      className="inline-flex items-center rounded-lg border border-amber-200 bg-amber-50/70 p-0.5 text-[10.5px] font-semibold text-amber-700"
+                      title="Separar a tabela logo acima ou logo abaixo da linha clicada"
+                    >
+                      <button
+                        type="button"
+                        disabled={!activeTableState.active || !activeTableState.canSplitUp}
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={() => dispatchRibbonTableAction("split-up")}
+                        className="inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 transition hover:bg-amber-100 disabled:cursor-not-allowed disabled:opacity-35"
+                        title="Separar tabela acima da linha clicada"
+                      >
+                        <Scissors className="h-3 w-3" />
+                        ▲
+                      </button>
+                      <button
+                        type="button"
+                        disabled={!activeTableState.active || !activeTableState.canSplitDown}
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={() => dispatchRibbonTableAction("split-down")}
+                        className="inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 transition hover:bg-amber-100 disabled:cursor-not-allowed disabled:opacity-35"
+                        title="Separar tabela abaixo da linha clicada"
+                      >
+                        <Scissors className="h-3 w-3" />
+                        ▼
+                      </button>
+                    </div>
+                  </div>
+                </div>
+                <span className="mt-0.5 text-center text-[9px] font-semibold uppercase tracking-wider text-zinc-400">
+                  Tabela
                 </span>
               </div>
 

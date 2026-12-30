@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
-import { Combine, GripVertical, Maximize2, Minimize2, Minus, Plus, Trash2 } from "lucide-react";
+import { Combine, GripVertical, Maximize2, Minimize2, Minus, Plus, Scissors, Trash2 } from "lucide-react";
 import type {
   DiagramadorBlock,
   DiagramadorDocument,
@@ -37,6 +37,35 @@ interface A4PreviewProps {
   onUpdateExpediente: (patch: Partial<ExpedienteData>) => void;
   onPageCountChange?: (totalPages: number) => void;
   onBlockPagesChange?: (map: Record<string, BlockPageSliceInfo[]>) => void;
+}
+
+function splitTableAtRowIndex(
+  doc: Document,
+  table: HTMLTableElement,
+  splitIndex: number
+): boolean {
+  const allRows = Array.from(table.rows);
+  if (splitIndex <= 0 || splitIndex >= allRows.length) return false;
+
+  const bottomTable = doc.createElement("table");
+  Array.from(table.attributes).forEach((attr) =>
+    bottomTable.setAttribute(attr.name, attr.value)
+  );
+  const colgroup = table.querySelector(":scope > colgroup");
+  if (colgroup) {
+    bottomTable.appendChild(colgroup.cloneNode(true));
+  }
+
+  const bottomBody = doc.createElement("tbody");
+  for (let i = splitIndex; i < allRows.length; i++) {
+    bottomBody.appendChild(allRows[i]);
+  }
+  bottomTable.appendChild(bottomBody);
+
+  const spacer = doc.createElement("p");
+  spacer.innerHTML = "<br>";
+  table.after(spacer, bottomTable);
+  return true;
 }
 
 function isEmptyTableSpacerEl(el: Element): boolean {
@@ -346,6 +375,8 @@ function EditableActBlock({
     left: number;
     canMergeDown: boolean;
     canMergeUp: boolean;
+    canSplitUp: boolean;
+    canSplitDown: boolean;
   } | null>(null);
   const activeTableCellRef = useRef<HTMLTableCellElement | null>(null);
   const activeInlineMediaRef = useRef<HTMLElement | null>(null);
@@ -464,7 +495,43 @@ function EditableActBlock({
       const left = Math.max(0, (tblRect.left - boxRect.left) / scale);
       const canMergeDown = inspectTableMergeCapability(container, table, "next") !== null;
       const canMergeUp = inspectTableMergeCapability(container, table, "prev") !== null;
-      setTableBarPos({ top, left, canMergeDown, canMergeUp });
+
+      let canSplitUp = false;
+      let canSplitDown = false;
+      const row = cell.parentElement as HTMLTableRowElement | null;
+      if (row) {
+        const localRows = Array.from(table.rows);
+        const localRowIdx = localRows.indexOf(row);
+        if (sliceKind === "table" && (fullBlockHtml ?? block.html)) {
+          const fullIdx = resolveTableFullChildIndex(container, table);
+          const fullHtml = fullBlockHtml ?? block.html;
+          if (fullIdx !== null && fullHtml) {
+            const parsed = new DOMParser().parseFromString(`<div>${fullHtml}</div>`, "text/html");
+            const fullEl = parsed.body.firstElementChild?.children[fullIdx] as HTMLTableElement | undefined;
+            if (fullEl && fullEl.tagName === "TABLE") {
+              const fullAllRows = Array.from(fullEl.rows);
+              const hasThead = Boolean(
+                table.querySelector("thead tr") || localRows[0]?.querySelector("th")
+              );
+              const isRepeatedThead = hasThead && localRowIdx === 0 && (sliceStart ?? 0) > 0;
+              if (!isRepeatedThead && localRowIdx >= 0) {
+                const bodyLocalIdx = hasThead ? localRowIdx - 1 : localRowIdx;
+                const globalRowIdx =
+                  hasThead && localRowIdx === 0
+                    ? 0
+                    : (hasThead ? 1 : 0) + (sliceStart ?? 0) + bodyLocalIdx;
+                canSplitUp = globalRowIdx > 0;
+                canSplitDown = globalRowIdx >= 0 && globalRowIdx < fullAllRows.length - 1;
+              }
+            }
+          }
+        } else if (localRowIdx >= 0) {
+          canSplitUp = localRowIdx > 0;
+          canSplitDown = localRowIdx < localRows.length - 1;
+        }
+      }
+
+      setTableBarPos({ top, left, canMergeDown, canMergeUp, canSplitUp, canSplitDown });
     } else {
       activeTableCellRef.current = null;
       setTableBarPos(null);
@@ -472,7 +539,15 @@ function EditableActBlock({
   };
 
   const runTableMutation = (
-    action: "del-row" | "del-col" | "add-row" | "add-col" | "merge-down" | "merge-up"
+    action:
+      | "del-row"
+      | "del-col"
+      | "add-row"
+      | "add-col"
+      | "merge-down"
+      | "merge-up"
+      | "split-up"
+      | "split-down"
   ) => {
     const cell = activeTableCellRef.current;
     const container = ref.current;
@@ -589,6 +664,41 @@ function EditableActBlock({
         }
         return;
       }
+    } else if (action === "split-up" || action === "split-down") {
+      const localRows = Array.from(table.rows);
+      const localRowIdx = localRows.indexOf(row);
+      if (localRowIdx < 0) return;
+
+      if (sliceKind === "table" && onUpdateFullBlockHtml && (fullBlockHtml ?? block.html)) {
+        const fullIdx = resolveTableFullChildIndex(container, table);
+        const fullHtml = fullBlockHtml ?? block.html;
+        if (fullIdx !== null && fullHtml) {
+          const parsed = new DOMParser().parseFromString(`<div>${fullHtml}</div>`, "text/html");
+          const root = parsed.body.firstElementChild;
+          const fullEl = root?.children[fullIdx] as HTMLTableElement | undefined;
+          if (fullEl && fullEl.tagName === "TABLE") {
+            const hasThead = Boolean(
+              table.querySelector("thead tr") || localRows[0]?.querySelector("th")
+            );
+            const bodyLocalIdx = hasThead ? localRowIdx - 1 : localRowIdx;
+            const globalRowIdx =
+              hasThead && localRowIdx === 0
+                ? 0
+                : (hasThead ? 1 : 0) + (sliceStart ?? 0) + bodyLocalIdx;
+            const splitIndex = action === "split-up" ? globalRowIdx : globalRowIdx + 1;
+            if (splitTableAtRowIndex(parsed, fullEl, splitIndex)) {
+              activeTableCellRef.current = null;
+              setTableBarPos(null);
+              onUpdateFullBlockHtml(root!.innerHTML);
+              return;
+            }
+          }
+        }
+        return;
+      }
+
+      const splitIndex = action === "split-up" ? localRowIdx : localRowIdx + 1;
+      if (!splitTableAtRowIndex(document, table, splitIndex)) return;
     }
 
     activeTableCellRef.current = null;
@@ -597,6 +707,46 @@ function EditableActBlock({
     lastHtmlRef.current = updated;
     onChangeHtml(updated);
   };
+
+  const tableActionHandlerRef = useRef<
+    (action: string, payload?: Record<string, unknown>) => void
+  >(() => {});
+
+  useEffect(() => {
+    if (!isSelected) return;
+    window.dispatchEvent(
+      new CustomEvent("diagramador-table-state", {
+        detail: tableBarPos
+          ? {
+              active: true,
+              canMergeUp: tableBarPos.canMergeUp,
+              canMergeDown: tableBarPos.canMergeDown,
+              canSplitUp: tableBarPos.canSplitUp,
+              canSplitDown: tableBarPos.canSplitDown,
+            }
+          : {
+              active: false,
+              canMergeUp: false,
+              canMergeDown: false,
+              canSplitUp: false,
+              canSplitDown: false,
+            },
+      })
+    );
+  }, [isSelected, tableBarPos]);
+
+  useEffect(() => {
+    if (!isSelected) return;
+    const onRibbonTableAction = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ action?: string; payload?: Record<string, unknown> }>)
+        .detail;
+      if (detail?.action) tableActionHandlerRef.current(detail.action, detail.payload);
+    };
+    window.addEventListener("diagramador-table-action", onRibbonTableAction);
+    return () => {
+      window.removeEventListener("diagramador-table-action", onRibbonTableAction);
+    };
+  }, [isSelected]);
 
   const unlockTrappedTextInDom = (container: HTMLElement) => {
     container.querySelectorAll<HTMLElement>('[contenteditable="false"]').forEach((el) => {
@@ -986,6 +1136,220 @@ function EditableActBlock({
     const updated = container.innerHTML;
     lastHtmlRef.current = updated;
     onChangeHtml(updated);
+  };
+
+  tableActionHandlerRef.current = (action: string, payload?: Record<string, unknown>) => {
+    const container = ref.current;
+    if (!container) return;
+
+    // Inserir nova tabela no ponto do cursor (ou no final do bloco selecionado)
+    if (action === "insert-table") {
+      const rows = Math.max(1, Math.min(30, Number(payload?.rows) || 3));
+      const cols = Math.max(1, Math.min(12, Number(payload?.cols) || 3));
+      const headCells = Array.from({ length: cols }, (_, i) => `<th>Coluna ${i + 1}</th>`).join("");
+      const bodyRows = Array.from(
+        { length: Math.max(1, rows - 1) },
+        () =>
+          `<tr>${Array.from({ length: cols }, () => `<td>&nbsp;</td>`).join("")}</tr>`
+      ).join("");
+      const tableHtml = `<table><thead><tr>${headCells}</tr></thead><tbody>${bodyRows}</tbody></table><p><br></p>`;
+
+      const sel = window.getSelection();
+      let inserted = false;
+      if (sel && sel.rangeCount > 0 && container.contains(sel.anchorNode)) {
+        const range = sel.getRangeAt(0);
+        const anchorEl =
+          sel.anchorNode instanceof HTMLElement
+            ? sel.anchorNode
+            : sel.anchorNode?.parentElement ?? null;
+        const topBlock = anchorEl?.closest("p, div, h1, h2, h3, h4, ul, ol, table");
+        const temp = document.createElement("div");
+        temp.innerHTML = tableHtml;
+        const frag = document.createDocumentFragment();
+        while (temp.firstChild) frag.appendChild(temp.firstChild);
+
+        if (topBlock && topBlock.parentElement === container) {
+          topBlock.after(frag);
+          inserted = true;
+        } else {
+          range.collapse(false);
+          range.insertNode(frag);
+          inserted = true;
+        }
+      }
+      if (!inserted) {
+        container.insertAdjacentHTML("beforeend", tableHtml);
+      }
+      const updated = container.innerHTML;
+      lastHtmlRef.current = updated;
+      onChangeHtml(updated);
+      return;
+    }
+
+    const cell = activeTableCellRef.current;
+    if (!cell || !container.contains(cell)) return;
+    const tbl = cell.closest("table") as HTMLTableElement | null;
+    const row = cell.parentElement as HTMLTableRowElement | null;
+    if (!tbl || !row) return;
+
+    if (action === "height-up") {
+      adjustTableUniformHeight(tbl, 2);
+      return;
+    }
+    if (action === "height-down") {
+      adjustTableUniformHeight(tbl, -2);
+      return;
+    }
+
+    if (action === "merge-right") {
+      const nextCell = cell.nextElementSibling as HTMLTableCellElement | null;
+      if (!nextCell || (nextCell.tagName !== "TD" && nextCell.tagName !== "TH")) return;
+      if ((nextCell.rowSpan || 1) !== (cell.rowSpan || 1)) return;
+      const nextText = (nextCell.textContent ?? "").replace(/\u00a0/g, "").trim();
+      if (nextText) {
+        const curText = (cell.textContent ?? "").replace(/\u00a0/g, "").trim();
+        cell.innerHTML = curText
+          ? `${cell.innerHTML} ${nextCell.innerHTML}`
+          : nextCell.innerHTML;
+      }
+      cell.colSpan = (cell.colSpan || 1) + (nextCell.colSpan || 1);
+      nextCell.remove();
+      const updated = container.innerHTML;
+      lastHtmlRef.current = updated;
+      onChangeHtml(updated);
+      return;
+    }
+
+    if (action === "merge-down-cell") {
+      const allRows = Array.from(tbl.rows);
+      const rIdx = allRows.indexOf(row);
+      const targetRowIdx = rIdx + (cell.rowSpan || 1);
+      if (rIdx < 0 || targetRowIdx >= allRows.length) return;
+      // Calcula coluna lógica inicial da célula atual
+      let colStart = 0;
+      for (const c of Array.from(row.cells)) {
+        if (c === cell) break;
+        colStart += c.colSpan || 1;
+      }
+      const nextRow = allRows[targetRowIdx];
+      let curCol = 0;
+      let belowCell: HTMLTableCellElement | null = null;
+      for (const c of Array.from(nextRow.cells)) {
+        if (curCol === colStart) {
+          belowCell = c;
+          break;
+        }
+        curCol += c.colSpan || 1;
+      }
+      if (!belowCell || (belowCell.colSpan || 1) !== (cell.colSpan || 1)) return;
+      const belowText = (belowCell.textContent ?? "").replace(/\u00a0/g, "").trim();
+      if (belowText) {
+        const curText = (cell.textContent ?? "").replace(/\u00a0/g, "").trim();
+        cell.innerHTML = curText
+          ? `${cell.innerHTML}<br>${belowCell.innerHTML}`
+          : belowCell.innerHTML;
+      }
+      cell.rowSpan = (cell.rowSpan || 1) + (belowCell.rowSpan || 1);
+      belowCell.remove();
+      const updated = container.innerHTML;
+      lastHtmlRef.current = updated;
+      onChangeHtml(updated);
+      return;
+    }
+
+    if (action === "unmerge-cell") {
+      const cSpan = cell.colSpan || 1;
+      const rSpan = cell.rowSpan || 1;
+      if (cSpan <= 1 && rSpan <= 1) return;
+      const allRows = Array.from(tbl.rows);
+      const rIdx = allRows.indexOf(row);
+      let colStart = 0;
+      for (const c of Array.from(row.cells)) {
+        if (c === cell) break;
+        colStart += c.colSpan || 1;
+      }
+      cell.colSpan = 1;
+      cell.rowSpan = 1;
+      // Preenche células extras na mesma linha
+      for (let c = 1; c < cSpan; c++) {
+        const td = document.createElement(cell.tagName === "TH" ? "th" : "td");
+        td.innerHTML = "&nbsp;";
+        cell.after(td);
+      }
+      // Preenche células nas linhas seguintes abrangidas pelo rowSpan
+      for (let r = 1; r < rSpan; r++) {
+        const targetRow = allRows[rIdx + r];
+        if (!targetRow) continue;
+        let curCol = 0;
+        let refNode: HTMLTableCellElement | null = null;
+        for (const existingCell of Array.from(targetRow.cells)) {
+          if (curCol >= colStart) {
+            refNode = existingCell;
+            break;
+          }
+          curCol += existingCell.colSpan || 1;
+        }
+        for (let c = 0; c < cSpan; c++) {
+          const td = document.createElement("td");
+          td.innerHTML = "&nbsp;";
+          targetRow.insertBefore(td, refNode);
+        }
+      }
+      const updated = container.innerHTML;
+      lastHtmlRef.current = updated;
+      onChangeHtml(updated);
+      return;
+    }
+
+    if (action === "cell-bg") {
+      const bg = typeof payload?.bg === "string" ? payload.bg : "";
+      const textColor = typeof payload?.textColor === "string" ? payload.textColor : "";
+      const scope = payload?.scope === "row" ? "row" : "cell";
+      const targets = scope === "row" ? Array.from(row.cells) : [cell];
+      for (const t of targets) {
+        t.style.backgroundColor = bg;
+        if (textColor) {
+          t.style.color = textColor;
+        } else if (!bg) {
+          t.style.color = "";
+        }
+      }
+      const updated = container.innerHTML;
+      lastHtmlRef.current = updated;
+      onChangeHtml(updated);
+      return;
+    }
+
+    if (action === "table-border") {
+      const style = String(payload?.style || "solid");
+      const borderVal =
+        style === "none"
+          ? "none"
+          : style === "light"
+            ? "1px solid #cbd5e1"
+            : "1px solid #334155";
+      tbl.style.border = borderVal;
+      tbl.querySelectorAll<HTMLElement>("td, th").forEach((c) => {
+        c.style.border = borderVal;
+      });
+      const updated = container.innerHTML;
+      lastHtmlRef.current = updated;
+      onChangeHtml(updated);
+      return;
+    }
+
+    if (
+      action === "add-row" ||
+      action === "del-row" ||
+      action === "add-col" ||
+      action === "del-col" ||
+      action === "merge-up" ||
+      action === "merge-down" ||
+      action === "split-up" ||
+      action === "split-down"
+    ) {
+      runTableMutation(action);
+    }
   };
 
   // Detecta se o ponteiro está na borda inferior da tabela (para esticar/compactar altura de todas as linhas uniformemente)
@@ -1493,6 +1857,39 @@ function EditableActBlock({
                 >
                   <Combine className="h-2.5 w-2.5" />
                   Juntar acima
+                </button>
+              )}
+            </>
+          )}
+          {(tableBarPos.canSplitUp || tableBarPos.canSplitDown) && (
+            <>
+              <span className="h-3 w-px bg-zinc-200" />
+              {tableBarPos.canSplitUp && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    runTableMutation("split-up");
+                  }}
+                  className="inline-flex items-center gap-0.5 rounded bg-amber-50 px-1.5 py-0.5 font-semibold text-amber-700 transition hover:bg-amber-100"
+                  title="Separar esta tabela logo acima da linha clicada (cria duas tabelas independentes)"
+                >
+                  <Scissors className="h-2.5 w-2.5" />
+                  Separar acima
+                </button>
+              )}
+              {tableBarPos.canSplitDown && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    runTableMutation("split-down");
+                  }}
+                  className="inline-flex items-center gap-0.5 rounded bg-amber-50 px-1.5 py-0.5 font-semibold text-amber-700 transition hover:bg-amber-100"
+                  title="Separar esta tabela logo abaixo da linha clicada (cria duas tabelas independentes)"
+                >
+                  <Scissors className="h-2.5 w-2.5" />
+                  Separar abaixo
                 </button>
               )}
             </>

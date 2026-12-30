@@ -24,6 +24,7 @@ import {
   Plus,
   Redo2,
   Replace,
+  Scissors,
   Search,
   Sparkles,
   Strikethrough,
@@ -612,7 +613,7 @@ export function SuperBlockEditorModal({
   };
 
   const handleTableAction = (
-    action: "add-row" | "del-row" | "add-col" | "del-col" | "merge-table"
+    action: "add-row" | "del-row" | "add-col" | "del-col" | "merge-table" | "split-up" | "split-down"
   ) => {
     const cell = getActiveTableCell();
     if (!cell) {
@@ -696,6 +697,45 @@ export function SuperBlockEditorModal({
       pair.bottom.remove();
       syncDraft();
       showToast("Tabelas unidas em uma única tabela contínua!");
+      return;
+    }
+
+    if (action === "split-up" || action === "split-down") {
+      const allRows = Array.from(table.rows);
+      const rowIdx = allRows.indexOf(tr);
+      const splitIndex = action === "split-up" ? rowIdx : rowIdx + 1;
+      if (splitIndex <= 0 || splitIndex >= allRows.length) {
+        showToast(
+          action === "split-up"
+            ? "Não há linhas acima desta para separar a tabela."
+            : "Não há linhas abaixo desta para separar a tabela."
+        );
+        return;
+      }
+
+      const bottomTable = document.createElement("table");
+      Array.from(table.attributes).forEach((attr) =>
+        bottomTable.setAttribute(attr.name, attr.value)
+      );
+      const colgroup = table.querySelector(":scope > colgroup");
+      if (colgroup) {
+        bottomTable.appendChild(colgroup.cloneNode(true));
+      }
+      const bottomBody = document.createElement("tbody");
+      for (let i = splitIndex; i < allRows.length; i++) {
+        bottomBody.appendChild(allRows[i]);
+      }
+      bottomTable.appendChild(bottomBody);
+
+      const spacer = document.createElement("p");
+      spacer.innerHTML = "<br>";
+      table.after(spacer, bottomTable);
+      syncDraft();
+      showToast(
+        action === "split-up"
+          ? "Tabela separada acima da linha selecionada!"
+          : "Tabela separada abaixo da linha selecionada!"
+      );
       return;
     }
 
@@ -1373,6 +1413,26 @@ export function SuperBlockEditorModal({
             >
               <Combine className="h-3 w-3" />
               Juntar tabela
+            </button>
+            <button
+              type="button"
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => handleTableAction("split-up")}
+              className="inline-flex items-center gap-0.5 rounded-lg border border-amber-200 bg-amber-50/80 px-2 py-1 text-[10.5px] font-semibold text-amber-700 hover:bg-amber-100"
+              title="Separar esta tabela logo acima da linha clicada"
+            >
+              <Scissors className="h-3 w-3" />
+              Separar acima
+            </button>
+            <button
+              type="button"
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => handleTableAction("split-down")}
+              className="inline-flex items-center gap-0.5 rounded-lg border border-amber-200 bg-amber-50/80 px-2 py-1 text-[10.5px] font-semibold text-amber-700 hover:bg-amber-100"
+              title="Separar esta tabela logo abaixo da linha clicada"
+            >
+              <Scissors className="h-3 w-3" />
+              Separar abaixo
             </button>
             {mediaCount > 0 && (
               <button
